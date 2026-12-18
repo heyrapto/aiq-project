@@ -75,8 +75,11 @@ export function LeaderboardClient({
         <span className="font-script-note text-2xl sm:text-3xl text-[#053D2E]">
           anonymous global standings
         </span>
-        <h1 className="font-display-chunky mt-1 text-3xl sm:text-6xl uppercase">
-          AIQ LEADERBOARD
+        <h1 className="font-display-chunky mt-2 flex flex-wrap items-center justify-center gap-2.5 text-3xl sm:text-5xl md:text-6xl uppercase">
+          <span>AIQ</span>
+          <span className="inline-block rounded-2xl border-[2.5px] border-[#053D2E] bg-[#053D2E] px-4 py-1 text-[#FAFF8B] shadow-[0_4px_0_#02261C]">
+            LEADERBOARD
+          </span>
         </h1>
         <p className="mx-auto mt-2 max-w-xl text-xs sm:text-base font-bold text-[#053D2E]/85">
           Ranked strictly by server-verified AIQ ratings. Only players who have

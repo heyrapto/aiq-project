@@ -85,12 +85,21 @@ test.describe("AIQ End-to-End Gameplay & Sharing", () => {
     await expect(page).toHaveURL(/\/results\/[A-Z0-9]{6}/);
     const shareCode = page.url().split("/results/")[1];
 
-    // Verify 1200x675 PNG share card endpoint works
-    const pngRes = await request.get(`/api/results/${shareCode}/card`);
+    // Verify portrait PNG download card (900x1200) and OG landscape card both render
+    const pngRes = await request.get(`/api/results/${shareCode}/card?download=1`);
     expect(pngRes.status()).toBe(200);
     expect(pngRes.headers()["content-type"]).toContain("image/png");
     const pngBuf = await pngRes.body();
     expect(pngBuf.length).toBeGreaterThan(5_000);
+    // PNG IHDR width/height bytes at offsets 16..24
+    expect(pngBuf.readUInt32BE(16)).toBe(900);
+    expect(pngBuf.readUInt32BE(20)).toBe(1200);
+
+    const ogRes = await request.get(`/api/results/${shareCode}/card?variant=og`);
+    expect(ogRes.status()).toBe(200);
+    const ogBuf = await ogRes.body();
+    expect(ogBuf.readUInt32BE(16)).toBe(1200);
+    expect(ogBuf.readUInt32BE(20)).toBe(630);
 
     // Verify friend challenge link opens and allows direct play
     await page.goto(`/challenge/${shareCode}`);

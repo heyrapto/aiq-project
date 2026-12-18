@@ -20,7 +20,7 @@ export async function generateMetadata({
     return { title: "Challenge Not Found" };
   }
 
-  const ogImageUrl = `/api/results/${result.shareCode}/card`;
+  const ogImageUrl = `/api/results/${result.shareCode}/card?variant=og`;
   const title = `${result.playerAlias}'s AIQ is ${result.rating}. Think you can beat it?`;
   const description = `Ranked "${result.rank}" with ${result.accuracy}% accuracy. Play 15 questions on AIQ with zero sign-up.`;
 
@@ -30,7 +30,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      images: [{ url: ogImageUrl, width: 1200, height: 675, alt: title }],
+      images: [{ url: ogImageUrl, width: 1200, height: 630, alt: title }],
     },
     twitter: {
       card: "summary_large_image",

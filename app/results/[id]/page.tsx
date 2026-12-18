@@ -19,7 +19,7 @@ export async function generateMetadata({
     return { title: "Result Not Found" };
   }
 
-  const ogImageUrl = `/api/results/${result.shareCode}/card`;
+  const ogImageUrl = `/api/results/${result.shareCode}/card?variant=og`;
   const title = `${result.playerAlias} scored ${result.rating} AIQ — ${result.rank}`;
   const description = `${result.statement} (${result.accuracy}% accuracy). Think you can tell what's real?`;
 
@@ -29,7 +29,7 @@ export async function generateMetadata({
     openGraph: {
       title,
       description,
-      images: [{ url: ogImageUrl, width: 1200, height: 675, alt: title }],
+      images: [{ url: ogImageUrl, width: 1200, height: 630, alt: title }],
     },
     twitter: {
       card: "summary_large_image",

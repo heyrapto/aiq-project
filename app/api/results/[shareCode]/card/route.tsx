@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getShareResultByCode } from "@/features/results/services/result-service";
-import { renderShareCardImage, type CardTheme } from "@/lib/og/render-share-card";
+import {
+  renderShareCardImage,
+  type CardTheme,
+  type CardVariant,
+} from "@/lib/og/render-share-card";
 
 export async function GET(
   request: Request,
@@ -19,7 +23,10 @@ export async function GET(
       ? themeParam
       : undefined;
 
-  const image = renderShareCardImage(result, themeOverride);
+  const variantParam = url.searchParams.get("variant");
+  const variant: CardVariant = variantParam === "og" ? "og" : "portrait";
+
+  const image = renderShareCardImage(result, themeOverride, variant);
   const download = url.searchParams.get("download") === "1";
 
   if (download) {

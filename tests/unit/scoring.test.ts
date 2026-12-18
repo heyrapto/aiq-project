@@ -132,10 +132,10 @@ describe("AIQ Percentiles & Ranks", () => {
     expect(midRes.percentile).toBeLessThan(65);
   });
 
-  it("assigns understandable ranks across the rating spectrum", () => {
-    expect(getRankForRating(188).title).toBe("Master Spotter");
-    expect(getRankForRating(155).title).toBe("Sharp Detector");
-    expect(getRankForRating(100).title).toBe("Coin Flip");
+  it("assigns understandable Gen Z ranks across the rating spectrum", () => {
+    expect(getRankForRating(188).title).toBe("Certified Chad");
+    expect(getRankForRating(155).title).toBe("Locked In");
+    expect(getRankForRating(100).title).toBe("50/50 Vibes");
     expect(getRankForRating(65).title).toBe("Fooled by AI");
   });
 
