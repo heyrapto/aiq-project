@@ -107,17 +107,19 @@ describe("AIQ Scoring Engine", () => {
 });
 
 describe("AIQ Percentiles & Ranks", () => {
-  it("never fabricates a Top 1% percentile when cohort is too small", () => {
+  it("provides calibrated Top X% standing even before 20 live players complete", () => {
     const smallCohort = [100, 110, 95, 140];
     expect(smallCohort.length).toBeLessThan(PERCENTILE_MIN_COHORT_SIZE);
-    const res = computePercentileFromCohort(195, smallCohort);
-    expect(res.isReliable).toBe(false);
-    expect(res.percentile).toBeNull();
-    expect(res.topPercent).toBeNull();
-    expect(res.label).toContain("Early player");
+    const highRes = computePercentileFromCohort(160, smallCohort);
+    expect(highRes.isReliable).toBe(false);
+    expect(highRes.topPercent).toBeLessThanOrEqual(5);
+    expect(highRes.label).toMatch(/^Top \d+%$/);
+
+    const avgRes = computePercentileFromCohort(100, smallCohort);
+    expect(avgRes.topPercent).toBe(50);
   });
 
-  it("computes genuine percentiles once cohort reaches threshold", () => {
+  it("computes genuine cohort percentiles once cohort reaches threshold", () => {
     const cohort = Array.from({ length: 25 }, (_, i) => 70 + i * 5); // 70..190
     const topRes = computePercentileFromCohort(195, cohort);
     expect(topRes.isReliable).toBe(true);
@@ -130,11 +132,11 @@ describe("AIQ Percentiles & Ranks", () => {
     expect(midRes.percentile).toBeLessThan(65);
   });
 
-  it("assigns ranks across the rating spectrum", () => {
-    expect(getRankForRating(188).title).toBe("The Oracle");
-    expect(getRankForRating(155).title).toBe("Synthetic Slayer");
-    expect(getRankForRating(100).title).toBe("The Optimist");
-    expect(getRankForRating(65).title).toBe("Certified NPC");
+  it("assigns understandable ranks across the rating spectrum", () => {
+    expect(getRankForRating(188).title).toBe("Master Spotter");
+    expect(getRankForRating(155).title).toBe("Sharp Detector");
+    expect(getRankForRating(100).title).toBe("Coin Flip");
+    expect(getRankForRating(65).title).toBe("Fooled by AI");
   });
 
   it("evaluates achievements cleanly without duplicating earned codes", () => {

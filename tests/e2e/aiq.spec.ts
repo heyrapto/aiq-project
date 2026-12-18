@@ -60,8 +60,8 @@ test.describe("AIQ End-to-End Gameplay & Sharing", () => {
         await page.getByRole("button", { name: /^AI$/i }).click();
       }
 
-      // Clickable source link should appear without dumping raw URLs
-      const sourceLink = page.locator("a", { hasText: /^Source:/i });
+      // Clickable source link should just say "Source" with external icon
+      const sourceLink = page.getByRole("link", { name: /^Source$/i });
       await expect(sourceLink).toBeVisible();
       const href = await sourceLink.getAttribute("href");
       expect(href).toMatch(/^https?:\/\//);
@@ -78,6 +78,8 @@ test.describe("AIQ End-to-End Gameplay & Sharing", () => {
     await expect(dialog).toBeVisible({ timeout: 15_000 });
     await expect(dialog.getByRole("button", { name: /Save image/i })).toBeVisible();
     await expect(dialog.getByRole("button", { name: /^Share$/i })).toBeVisible();
+    await expect(dialog.getByText(/This brings you to an AIQ of/i)).toBeVisible();
+    await expect(dialog.getByText(/Top \d+%/i)).toBeVisible();
     await expect(dialog.getByText("/200")).toBeVisible();
 
     await expect(page).toHaveURL(/\/results\/[A-Z0-9]{6}/);
@@ -95,9 +97,13 @@ test.describe("AIQ End-to-End Gameplay & Sharing", () => {
     await expect(page.getByText(/Direct Challenge/i)).toBeVisible();
     await expect(page.getByRole("link", { name: /Accept Challenge/i })).toBeVisible();
 
-    // Verify leaderboard renders the newly completed player
+    // Verify leaderboard renders the newly completed player without horizontal overflow
     await page.goto("/leaderboard");
     await expect(page.getByRole("heading", { name: /AIQ LEADERBOARD/i })).toBeVisible();
+    const lbOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 2
+    );
+    expect(lbOverflow).toBe(false);
   });
 
   test("duplicate answer submission is blocked server-side", async ({ request }) => {
