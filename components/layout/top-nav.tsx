@@ -5,14 +5,17 @@ import { useEffect, useState } from "react";
 import {
   Award,
   Flame,
+  Info,
   Menu,
   Play,
   Sparkles,
   TrendingUp,
+  Trophy,
   UserCheck,
   X,
 } from "lucide-react";
 import { AiqMascot } from "./aiq-mascot";
+import { AchievementBadge } from "@/components/illustrations/achievement-badge";
 import { getScoreTierStyles } from "@/features/aiq/ranking";
 
 interface PlayerStatsResponse {
@@ -94,6 +97,43 @@ export function TopNav({
   };
 
   const tierStyle = getScoreTierStyles(stats?.rating ?? 100);
+  const playerCardTheme = {
+    apex: {
+      header: "from-[#FAFF8B] via-[#FFD36E] to-[#FF9F9F]",
+      aiq: "bg-[#FAFF8B]",
+      best: "bg-[#FFE4BB]",
+      accuracy: "bg-[#FFC9DB]",
+      rank: "from-[#FFF0C2] to-[#FFD9E8]",
+    },
+    high: {
+      header: "from-[#72F2A1] via-[#9EEBFF] to-[#FAFF8B]",
+      aiq: "bg-[#8BF5B2]",
+      best: "bg-[#9EEBFF]",
+      accuracy: "bg-[#FAFF8B]",
+      rank: "from-[#D4FFE1] to-[#D9F7FF]",
+    },
+    good: {
+      header: "from-[#9EEBFF] via-[#B9C9FF] to-[#E5B8FF]",
+      aiq: "bg-[#9EEBFF]",
+      best: "bg-[#B9C9FF]",
+      accuracy: "bg-[#E5B8FF]",
+      rank: "from-[#D9F7FF] to-[#EEDBFF]",
+    },
+    mid: {
+      header: "from-[#E5B8FF] via-[#FFC9DB] to-[#FAFF8B]",
+      aiq: "bg-[#E5B8FF]",
+      best: "bg-[#FFC9DB]",
+      accuracy: "bg-[#FAFF8B]",
+      rank: "from-[#F2DCFF] to-[#FFE1EC]",
+    },
+    low: {
+      header: "from-[#FFC9DB] via-[#FFA77B] to-[#FFE08A]",
+      aiq: "bg-[#FFC9DB]",
+      best: "bg-[#FFE08A]",
+      accuracy: "bg-[#FFA77B]",
+      rank: "from-[#FFE1EC] to-[#FFE8BB]",
+    },
+  }[tierStyle.tier];
 
   return (
     <>
@@ -106,6 +146,7 @@ export function TopNav({
               onClick={() => setMobileMenuOpen((v) => !v)}
               aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
               aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-navigation"
               className="tactile-pill inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#FAF8F1] text-[#053D2E] sm:hidden"
             >
               {mobileMenuOpen ? (
@@ -150,7 +191,7 @@ export function TopNav({
             </Link>
           </div>
 
-          {/* Right slot: Compact My AIQ on mobile + Ranks/My AIQ on desktop */}
+          {/* Right slot: Compact My AIQ on mobile + Leaderboard/My AIQ on desktop */}
           <div className="flex items-center justify-end gap-2.5">
             <Link
               href="/leaderboard"
@@ -158,7 +199,7 @@ export function TopNav({
                 activeRoute === "leaderboard" ? "bg-[#FAFF8B]" : "bg-[#8BF5B2]"
               }`}
             >
-              Ranks
+              Leaderboard
             </Link>
             <button
               type="button"
@@ -170,47 +211,94 @@ export function TopNav({
           </div>
         </div>
 
-        {/* Mobile Burger Drawer */}
+        {/* Mobile bubble menu */}
         {mobileMenuOpen && (
-          <div className="border-t-2 border-[#053D2E]/15 bg-[#FAF8F1] px-4 py-4 sm:hidden">
-            <nav className="flex flex-col gap-2.5">
-              <Link
-                href="/play"
-                onClick={() => setMobileMenuOpen(false)}
-                className="tactile-pill flex items-center justify-center gap-2 rounded-2xl bg-[#FAFF8B] px-4 py-3 text-sm font-extrabold uppercase text-[#053D2E]"
-              >
-                <Play className="h-4 w-4" />
-                Start Playing
-              </Link>
-              <div className="grid grid-cols-2 gap-2.5">
+          <div
+            id="mobile-navigation"
+            className="absolute left-0 right-0 top-full z-50 overflow-hidden border-t-2 border-[#053D2E]/15 bg-[#FAF8F1] px-4 py-4 shadow-[0_8px_0_rgba(5,61,46,0.12)] sm:hidden"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-7 -top-10 h-32 w-32 rounded-full border-[14px] border-[#9EEBFF]/45"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-12 left-4 h-24 w-24 rounded-full bg-[#FFC9DB]/45"
+            />
+            <div className="relative mx-auto max-w-md">
+              <div className="mb-3 flex items-end justify-between px-1">
+                <div>
+                  <p className="font-script-note text-xl leading-none text-[#245C4B]">
+                    make your move
+                  </p>
+                  <p className="mt-1 text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#053D2E]/60">
+                    Pick a destination
+                  </p>
+                </div>
+                <span className="mb-1 inline-flex h-8 w-8 items-center justify-center rounded-full border-2 border-[#053D2E] bg-[#FAFF8B]">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+              </div>
+              <nav aria-label="Mobile navigation" className="flex flex-col gap-2.5">
+                <Link
+                  href="/play"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="nav-bubble-item tactile-pill flex min-h-14 items-center justify-between rounded-[1.4rem] bg-[#FAFF8B] px-4 py-2.5 text-sm font-extrabold uppercase text-[#053D2E]"
+                >
+                  <span className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#053D2E] bg-white/75">
+                      <Play className="h-4 w-4 fill-current" />
+                    </span>
+                    <span>Start Playing</span>
+                  </span>
+                  <span className="font-display-chunky text-lg">01</span>
+                </Link>
                 <Link
                   href="/leaderboard"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="tactile-pill rounded-2xl bg-[#8BF5B2] px-4 py-2.5 text-center text-xs font-extrabold uppercase text-[#053D2E]"
+                  className="nav-bubble-item tactile-pill flex min-h-14 items-center justify-between rounded-[1.4rem] bg-[#9EEBFF] px-4 py-2.5 text-sm font-extrabold uppercase text-[#053D2E]"
                 >
-                  Ranks
+                  <span className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#053D2E] bg-white/75">
+                      <Trophy className="h-4 w-4" />
+                    </span>
+                    <span>Leaderboard</span>
+                  </span>
+                  <span className="font-display-chunky text-lg">02</span>
                 </Link>
                 <Link
                   href="/about"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="tactile-pill rounded-2xl bg-[#FFC9DB] px-4 py-2.5 text-center text-xs font-extrabold uppercase text-[#053D2E]"
+                  className="nav-bubble-item tactile-pill flex min-h-14 items-center justify-between rounded-[1.4rem] bg-[#FFC9DB] px-4 py-2.5 text-sm font-extrabold uppercase text-[#053D2E]"
                 >
-                  About
+                  <span className="flex items-center gap-3">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#053D2E] bg-white/75">
+                      <Info className="h-4 w-4" />
+                    </span>
+                    <span>About</span>
+                  </span>
+                  <span className="font-display-chunky text-lg">03</span>
                 </Link>
-              </div>
-              {showHowToPlay && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setHowToOpen(true);
-                  }}
-                  className="tactile-pill rounded-2xl bg-[#E5B8FF] px-4 py-2.5 text-center text-xs font-extrabold uppercase text-[#053D2E]"
-                >
-                  How to Play
-                </button>
-              )}
-            </nav>
+                {showHowToPlay && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setHowToOpen(true);
+                    }}
+                    className="nav-bubble-item tactile-pill flex min-h-14 items-center justify-between rounded-[1.4rem] bg-[#E5B8FF] px-4 py-2.5 text-sm font-extrabold uppercase text-[#053D2E]"
+                  >
+                    <span className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#053D2E] bg-white/75">
+                        <Sparkles className="h-4 w-4" />
+                      </span>
+                      <span>How to Play</span>
+                    </span>
+                    <span className="font-display-chunky text-lg">04</span>
+                  </button>
+                )}
+              </nav>
+            </div>
           </div>
         )}
       </header>
@@ -302,23 +390,31 @@ export function TopNav({
               type="button"
               onClick={() => setStatsOpen(false)}
               aria-label="Close"
-              className="tactile-pill absolute right-4 top-4 rounded-full bg-[#FFC9DB] p-2"
+              className="tactile-pill absolute right-4 top-4 z-20 rounded-full bg-[#FFC9DB] p-2"
             >
               <X className="h-4 w-4" />
             </button>
 
-            <div className="flex items-center gap-3 pr-8">
-              <AiqMascot className="h-10 w-10 sm:h-11 sm:w-11 shrink-0" variant="pink" />
-              <div className="min-w-0">
-                <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#245C4B]">
-                  Player Card
-                </p>
-                <h2
-                  id="my-aiq-title"
-                  className="font-display-chunky truncate text-xl sm:text-2xl uppercase leading-tight"
-                >
-                  {stats?.alias ?? "Loading..."}
-                </h2>
+            <div
+              className={`relative overflow-hidden rounded-3xl border-2 border-[#053D2E] bg-gradient-to-br ${playerCardTheme.header} p-4 pr-12 shadow-[0_4px_0_#053D2E]`}
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-5 -top-7 h-24 w-24 rounded-full border-[10px] border-white/35"
+              />
+              <div className="relative flex items-center gap-3">
+                <AiqMascot className="h-11 w-11 shrink-0 sm:h-12 sm:w-12" variant="pink" />
+                <div className="min-w-0">
+                  <p className="text-[10px] font-extrabold uppercase tracking-[0.18em] text-[#053D2E]/70">
+                    Player Card · {tierStyle.tier} tier
+                  </p>
+                  <h2
+                    id="my-aiq-title"
+                    className="font-display-chunky break-words text-lg uppercase leading-tight text-[#053D2E] sm:text-2xl"
+                  >
+                    {stats?.alias ?? "Loading..."}
+                  </h2>
+                </div>
               </div>
             </div>
 
@@ -329,7 +425,7 @@ export function TopNav({
             ) : stats ? (
               <div className="mt-5 space-y-4">
                 <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-                  <div className="rounded-2xl border-2 border-[#053D2E] bg-[#FAFF8B] p-2.5 sm:p-3 text-center">
+                  <div className={`rounded-2xl border-2 border-[#053D2E] ${playerCardTheme.aiq} p-2.5 text-center sm:p-3`}>
                     <div className="text-[10px] sm:text-[11px] font-extrabold uppercase text-[#245C4B]">
                       AIQ
                     </div>
@@ -339,7 +435,7 @@ export function TopNav({
                       {stats.rating}
                     </div>
                   </div>
-                  <div className="rounded-2xl border-2 border-[#053D2E] bg-white p-2.5 sm:p-3 text-center">
+                  <div className={`rounded-2xl border-2 border-[#053D2E] ${playerCardTheme.best} p-2.5 text-center sm:p-3`}>
                     <div className="text-[10px] sm:text-[11px] font-extrabold uppercase text-[#245C4B]">
                       Best
                     </div>
@@ -347,7 +443,7 @@ export function TopNav({
                       {stats.bestRating}
                     </div>
                   </div>
-                  <div className="rounded-2xl border-2 border-[#053D2E] bg-white p-2.5 sm:p-3 text-center">
+                  <div className={`rounded-2xl border-2 border-[#053D2E] ${playerCardTheme.accuracy} p-2.5 text-center sm:p-3`}>
                     <div className="text-[10px] sm:text-[11px] font-extrabold uppercase text-[#245C4B]">
                       Accuracy
                     </div>
@@ -357,7 +453,7 @@ export function TopNav({
                   </div>
                 </div>
 
-                <div className="rounded-2xl border-2 border-[#053D2E] bg-white p-4">
+                <div className={`rounded-2xl border-2 border-[#053D2E] bg-gradient-to-br ${playerCardTheme.rank} p-4`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
                       className={`inline-flex items-center gap-1.5 rounded-full border border-[#053D2E] px-2.5 py-0.5 text-xs font-extrabold uppercase ${tierStyle.badgeBg} ${tierStyle.badgeText}`}
@@ -387,15 +483,16 @@ export function TopNav({
                     <h3 className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#245C4B]">
                       <Award className="h-4 w-4" /> Badges ({stats.achievements.length})
                     </h3>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {stats.achievements.map((a) => (
-                        <span
+                    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                      {stats.achievements.map((a, index) => (
+                        <AchievementBadge
                           key={a.code}
-                          title={a.description}
-                          className="rounded-full border-2 border-[#053D2E] bg-[#E5B8FF] px-3 py-1 text-xs font-bold"
-                        >
-                          {a.name}
-                        </span>
+                          code={a.code}
+                          name={a.name}
+                          description={a.description}
+                          icon={a.icon}
+                          index={index}
+                        />
                       ))}
                     </div>
                   </div>

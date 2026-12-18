@@ -132,7 +132,7 @@ export function ResultCardModal({
       // Ignore clipboard failure
     }
 
-    const xUrl = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
+    const xUrl = `https://x.com/intent/post?text=${encodeURIComponent(text)}`;
     window.open(xUrl, "_blank", "noopener,noreferrer");
   };
 

@@ -4,6 +4,7 @@ import { players } from "@/drizzle/schema";
 import { getRankForRating } from "@/features/aiq/ranking";
 
 export type LeaderboardTab = "top" | "visual" | "text" | "improved";
+export const LEADERBOARD_PAGE_SIZE = 15;
 
 export interface LeaderboardEntryDTO {
   position: number;
@@ -21,10 +22,9 @@ export interface LeaderboardEntryDTO {
 export async function getLeaderboardEntries(params: {
   tab: LeaderboardTab;
   page: number;
-  pageSize: number;
 }) {
-  const { tab, page, pageSize } = params;
-  const offset = (page - 1) * pageSize;
+  const { tab, page } = params;
+  const offset = (page - 1) * LEADERBOARD_PAGE_SIZE;
 
   // Require at least 1 completed round so unplayed visitors never clutter rankings
   const eligibleWhere =
@@ -62,7 +62,7 @@ export async function getLeaderboardEntries(params: {
     .from(players)
     .where(eligibleWhere)
     .orderBy(...orderExpr)
-    .limit(pageSize)
+    .limit(LEADERBOARD_PAGE_SIZE)
     .offset(offset);
 
   const entries: LeaderboardEntryDTO[] = rows.map((r, idx) => ({
@@ -90,9 +90,9 @@ export async function getLeaderboardEntries(params: {
   return {
     tab,
     page,
-    pageSize,
+    pageSize: LEADERBOARD_PAGE_SIZE,
     totalCount: totalCount ?? 0,
-    totalPages: Math.max(1, Math.ceil((totalCount ?? 0) / pageSize)),
+    totalPages: Math.max(1, Math.ceil((totalCount ?? 0) / LEADERBOARD_PAGE_SIZE)),
     entries,
   };
 }

@@ -57,13 +57,17 @@ describe("API Zod Validation Schemas", () => {
     ).toBe(true);
   });
 
-  it("parses leaderboard pagination safely", () => {
-    const res = leaderboardQuerySchema.safeParse({ tab: "visual", page: "2" });
+  it("ignores client page-size overrides for leaderboard pagination", () => {
+    const res = leaderboardQuerySchema.safeParse({
+      tab: "visual",
+      page: "2",
+      pageSize: "50",
+    });
     expect(res.success).toBe(true);
     if (res.success) {
       expect(res.data.tab).toBe("visual");
       expect(res.data.page).toBe(2);
-      expect(res.data.pageSize).toBe(20);
+      expect(res.data).not.toHaveProperty("pageSize");
     }
   });
 });

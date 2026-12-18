@@ -40,7 +40,7 @@ export function LeaderboardClient({
     setLoading(true);
     try {
       const res = await fetch(
-        `/api/leaderboard?tab=${nextTab}&page=${nextPage}&pageSize=20`,
+        `/api/leaderboard?tab=${nextTab}&page=${nextPage}`,
         { cache: "no-store" }
       );
       if (res.ok) {

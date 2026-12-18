@@ -14,7 +14,6 @@ async function LeaderboardContent() {
   const initialData = await getLeaderboardEntries({
     tab: "top",
     page: 1,
-    pageSize: 20,
   });
   return <LeaderboardClient initialData={initialData} />;
 }

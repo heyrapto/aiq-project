@@ -17,7 +17,7 @@ export function Footer() {
             Play
           </Link>
           <Link href="/leaderboard" className="hover:underline">
-            Ranks
+            Leaderboard
           </Link>
           <Link href="/about" className="hover:underline">
             About &amp; Privacy

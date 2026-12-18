@@ -25,7 +25,6 @@ export const completeGameSchema = z.object({
 export const leaderboardQuerySchema = z.object({
   tab: z.enum(["top", "visual", "text", "improved"]).default("top"),
   page: z.coerce.number().int().min(1).max(100).default(1),
-  pageSize: z.coerce.number().int().min(5).max(50).default(20),
 });
 
 export const analyticsEventSchema = z.object({

@@ -7,7 +7,6 @@ export async function GET(request: Request) {
   const parsed = leaderboardQuerySchema.safeParse({
     tab: url.searchParams.get("tab") ?? undefined,
     page: url.searchParams.get("page") ?? undefined,
-    pageSize: url.searchParams.get("pageSize") ?? undefined,
   });
 
   if (!parsed.success) {
