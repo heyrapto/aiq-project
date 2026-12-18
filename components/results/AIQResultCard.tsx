@@ -7,9 +7,6 @@ import { AIQStats } from "./AIQStats";
 import { AIQTrophyBanner } from "./AIQTrophyBanner";
 import { AIQFooter } from "./AIQFooter";
 import { Starburst } from "@/components/illustrations/Starburst";
-import { AIQOrbit } from "./AIQOrbit";
-import { AIQScore } from "./AIQScore";
-import { AIQPercentile } from "./AIQPercentile";
 import { Trophy } from "@/components/illustrations/Trophy";
 
 export function AIQResultCard({
@@ -166,26 +163,13 @@ export function AIQOgCard({
 
       {/* Middle Split: Left Hero Orbit + Right Headline & Stats */}
       <div className="relative z-10 grid grid-cols-12 items-center gap-10">
-        <div className="col-span-5 relative px-2">
-          <AIQOrbit />
-          <div
-            className="relative z-10 rounded-[26px] border border-[#6879D0]/35 px-6 pb-8 pt-9 text-center"
-            style={{
-              background:
-                "linear-gradient(155deg, rgba(22,30,66,0.92) 0%, rgba(12,18,42,0.96) 55%, rgba(25,33,72,0.88) 100%)",
-            }}
-          >
-            <div className="absolute -top-4 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-[#4A558F]/60 bg-[#0B1124] px-4 py-1 text-xs font-extrabold">
-              <span className="text-white">Top {topPercent}%</span>
-              <span className="mx-1.5 text-white/35">·</span>
-              <span className="text-[#C5F36B]">{result.rank}</span>
-            </div>
-            <AIQPercentile topPercent={topPercent} />
-            <AIQScore rating={result.rating} />
-            <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-[#6C75D9]/50 bg-[#2E2D69] px-4 py-1 text-xs font-bold text-white">
-              {`AIQ: ${result.achievementLabel}`}
-            </div>
-          </div>
+        <div className="col-span-5">
+          <AIQHero
+            rating={result.rating}
+            rank={result.rank}
+            topPercent={topPercent}
+            achievementLabel={result.achievementLabel}
+          />
         </div>
 
         <div className="col-span-7 flex flex-col justify-between gap-6">

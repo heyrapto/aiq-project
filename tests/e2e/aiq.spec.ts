@@ -79,7 +79,7 @@ test.describe("AIQ End-to-End Gameplay & Sharing", () => {
     await expect(dialog.getByRole("button", { name: /Save image/i })).toBeVisible();
     await expect(dialog.getByRole("button", { name: /^Share$/i })).toBeVisible();
     await expect(dialog.getByText(/This brings you to an AIQ of/i)).toBeVisible();
-    await expect(dialog.getByText(/Top \d+%/i)).toBeVisible();
+    await expect(dialog.getByText(/Top \d+%/i).first()).toBeVisible();
     await expect(dialog.getByText("/200")).toBeVisible();
 
     await expect(page).toHaveURL(/\/results\/[A-Z0-9]{6}/);

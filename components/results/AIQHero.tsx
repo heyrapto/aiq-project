@@ -32,7 +32,7 @@ export function AIQHero({
         className="relative z-10 mx-auto rounded-[24px] border border-[#6879D0]/35 px-4 pb-7 pt-7 text-center shadow-[0_14px_40px_rgba(6,10,25,0.65)]"
         style={{
           background:
-            "linear-gradient(155deg, rgba(22,30,66,0.92) 0%, rgba(12,18,42,0.96) 55%, rgba(25,33,72,0.88) 100%)",
+            "linear-gradient(155deg, rgba(22,30,66,0.82) 0%, rgba(12,18,42,0.88) 55%, rgba(25,33,72,0.80) 100%)",
           transform: "perspective(800px) rotateX(1deg) rotateY(-1deg)",
         }}
       >
