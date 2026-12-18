@@ -6,6 +6,7 @@ import { players, type PlayerRow } from "@/drizzle/schema";
 
 export const PLAYER_COOKIE_NAME = "aiq_pid";
 export const PLAYER_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+export const E2E_TEST_ALIAS_PREFIX = "E2E-";
 
 const ADJECTIVES = [
   "Sharp",
@@ -52,11 +53,12 @@ function getCookieSecret(): string {
   );
 }
 
-export function generatePlayerAlias(): string {
+export function generatePlayerAlias(isE2ETestProfile = false): string {
   const adj = ADJECTIVES[crypto.randomInt(0, ADJECTIVES.length)];
   const noun = NOUNS[crypto.randomInt(0, NOUNS.length)];
   const num = crypto.randomInt(10, 99);
-  return `${adj}-${noun}-${num}`;
+  const prefix = isE2ETestProfile ? E2E_TEST_ALIAS_PREFIX : "";
+  return `${prefix}${adj}-${noun}-${num}`;
 }
 
 export function signPlayerToken(playerId: string, secret = getCookieSecret()): string {
@@ -132,7 +134,9 @@ export async function ensureAnonymousPlayer(): Promise<{
   }
 
   const id = crypto.randomUUID();
-  const displayAlias = generatePlayerAlias();
+  const displayAlias = generatePlayerAlias(
+    process.env.AIQ_E2E_TEST_MODE === "true"
+  );
 
   const [created] = await db
     .insert(players)

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { signPlayerToken, verifyPlayerToken } from "@/lib/auth/player";
+import {
+  generatePlayerAlias,
+  signPlayerToken,
+  verifyPlayerToken,
+} from "@/lib/auth/player";
 import {
   startGameSchema,
   submitAnswerSchema,
@@ -8,6 +12,13 @@ import {
 
 describe("Anonymous Identity Signing", () => {
   const secret = "unit-test-hmac-secret-at-least-32-chars";
+
+  it("marks automated end-to-end player aliases", () => {
+    expect(generatePlayerAlias(true)).toMatch(
+      /^E2E-[A-Za-z]+-[A-Za-z]+-\d{2}$/
+    );
+    expect(generatePlayerAlias(false)).not.toMatch(/^E2E-/);
+  });
 
   it("signs and verifies valid UUID player tokens", () => {
     const pid = "550e8400-e29b-41d4-a716-446655440000";

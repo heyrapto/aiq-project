@@ -1,7 +1,8 @@
-import { desc, sql } from "drizzle-orm";
+import { and, desc, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { players } from "@/drizzle/schema";
 import { getRankForRating } from "@/features/aiq/ranking";
+import { E2E_TEST_ALIAS_PREFIX } from "@/lib/auth/player";
 
 export type LeaderboardTab = "top" | "visual" | "text" | "improved";
 export const LEADERBOARD_PAGE_SIZE = 15;
@@ -25,14 +26,19 @@ export async function getLeaderboardEntries(params: {
 }) {
   const { tab, page } = params;
   const offset = (page - 1) * LEADERBOARD_PAGE_SIZE;
+  const e2eAliasPattern = `${E2E_TEST_ALIAS_PREFIX}%`;
 
   // Require at least 1 completed round so unplayed visitors never clutter rankings
-  const eligibleWhere =
+  const completedRoundWhere =
     tab === "visual"
       ? sql`${players.visualRounds} >= 1`
       : tab === "text"
       ? sql`${players.textRounds} >= 1`
       : sql`${players.totalRounds} >= 1`;
+  const eligibleWhere = and(
+    sql`${players.displayAlias} NOT LIKE ${e2eAliasPattern}`,
+    completedRoundWhere
+  );
 
   const [{ totalCount }] = await db
     .select({ totalCount: sql<number>`count(*)::int` })
