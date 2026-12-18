@@ -74,7 +74,7 @@ export const gameSessions = pgTable(
     playerId: text("player_id")
       .notNull()
       .references(() => players.id, { onDelete: "cascade" }),
-    mode: text("mode").$type<"visual" | "text">().notNull(),
+    mode: text("mode").$type<"visual" | "text" | "mixed">().notNull(),
     status: text("status")
       .$type<"active" | "completed" | "expired">()
       .notNull()
@@ -159,7 +159,7 @@ export const shareResults = pgTable(
       .notNull()
       .references(() => players.id, { onDelete: "cascade" }),
     playerAlias: text("player_alias").notNull(),
-    mode: text("mode").$type<"visual" | "text">().notNull(),
+    mode: text("mode").$type<"visual" | "text" | "mixed">().notNull(),
     rating: integer("rating").notNull(),
     previousRating: integer("previous_rating").notNull(),
     accuracy: integer("accuracy").notNull(),

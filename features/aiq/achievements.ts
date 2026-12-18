@@ -161,13 +161,13 @@ export function pickPrimaryFunLabel(params: {
   unlockedCodes: string[];
 }): string {
   const { rating, roundAccuracy, humanRoundAcc, aiRoundAcc, unlockedCodes } = params;
-  if (rating >= 180 || unlockedCodes.includes("the_oracle")) return "The Oracle";
-  if (unlockedCodes.includes("the_chad") || rating >= 165) return "Top Chad";
-  if (roundAccuracy === 100) return "Unreasonably Observant";
-  if (aiRoundAcc >= 85 && aiRoundAcc >= humanRoundAcc) return "Machine Hunter";
+  if (rating >= 180 || unlockedCodes.includes("the_oracle")) return "Master Spotter";
+  if (unlockedCodes.includes("the_chad") || rating >= 165) return "Eagle Eye";
+  if (roundAccuracy === 100) return "100% Clean Sweep";
+  if (aiRoundAcc >= 85 && aiRoundAcc >= humanRoundAcc) return "AI Hunter";
   if (humanRoundAcc >= 85 && humanRoundAcc > aiRoundAcc) return "Human Whisperer";
-  if (rating >= 135) return "Certified Pattern Hunter";
-  if (rating >= 115) return "Built Different";
-  if (rating >= 90) return "Curious Skeptic";
-  return "Certified NPC";
+  if (rating >= 135) return "Pattern Spotter";
+  if (rating >= 115) return "Above Average";
+  if (rating >= 90) return "Warming Up";
+  return "Fooled by AI";
 }

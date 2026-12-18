@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const gameModeSchema = z.enum(["visual", "text"]);
+export const gameModeSchema = z.enum(["mixed", "visual", "text"]);
 export const answerChoiceSchema = z.enum(["human", "ai"]);
 
 export const startGameSchema = z.object({

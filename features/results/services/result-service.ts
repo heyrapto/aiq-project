@@ -8,13 +8,16 @@ import {
   shareResults,
 } from "@/drizzle/schema";
 import { getRankForRating } from "@/features/aiq/ranking";
-import { PERCENTILE_MIN_COHORT_SIZE } from "@/features/aiq/percentile";
+import {
+  computePercentileFromCohort,
+  PERCENTILE_MIN_COHORT_SIZE,
+} from "@/features/aiq/percentile";
 
 export interface PublicShareResultDTO {
   shareCode: string;
   sessionId: string;
   playerAlias: string;
-  mode: "visual" | "text";
+  mode: "visual" | "text" | "mixed";
   rating: number;
   previousRating: number;
   accuracy: number;
@@ -52,13 +55,14 @@ export async function getShareResultByCode(
   const rankDef = getRankForRating(row.rating);
   const isReliable =
     row.percentile !== null && row.cohortSize >= PERCENTILE_MIN_COHORT_SIZE;
+  const fallbackStanding = computePercentileFromCohort(row.rating, []);
+  const effectivePercentile = row.percentile ?? fallbackStanding.percentile;
   const topPercent =
-    isReliable && row.percentile !== null ? Math.max(1, 100 - row.percentile) : null;
+    effectivePercentile !== null ? Math.max(1, 100 - effectivePercentile) : fallbackStanding.topPercent;
 
-  const percentileLabel =
-    topPercent !== null
-      ? `Top ${topPercent}% of players`
-      : "Early player — rankings are still developing.";
+  const percentileLabel = isReliable
+    ? `Top ${topPercent}% of ${row.cohortSize} players`
+    : `Top ${topPercent}%`;
 
   return {
     shareCode: row.shareCode,
@@ -76,7 +80,7 @@ export async function getShareResultByCode(
     rank: row.rank,
     rankTagline: rankDef.tagline,
     cardTheme: rankDef.cardTheme,
-    percentile: isReliable ? row.percentile : null,
+    percentile: effectivePercentile,
     topPercent,
     cohortSize: row.cohortSize,
     percentileLabel,

@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   achievements,
@@ -45,29 +45,58 @@ function secureShuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
-function selectBalancedQuestions(params: {
+/**
+ * Resolves a clean clickable source URL and short display label for a question.
+ * Never exposes raw URLs as visible link text.
+ */
+export function formatQuestionSource(q: {
+  mode: "visual" | "text";
+  source: string;
+  provenance: string;
+}): { sourceLabel: string; sourceUrl: string } {
+  if (q.provenance.startsWith("http://") || q.provenance.startsWith("https://")) {
+    return {
+      sourceLabel: q.source,
+      sourceUrl: q.provenance,
+    };
+  }
+
+  // Map curated text benchmark sources to their verified public origin URLs
+  if (q.provenance.includes("multi_domain") || q.source.includes("acmc/multi_domain")) {
+    return {
+      sourceLabel: q.source,
+      sourceUrl: "https://huggingface.co/datasets/acmc/multi_domain_ai_human_text",
+    };
+  }
+
+  return {
+    sourceLabel: q.source,
+    sourceUrl: "https://huggingface.co/datasets/dmitva/human_ai_generated_text",
+  };
+}
+
+function pickFromPool(params: {
   pool: QuestionRow[];
   recentQuestionIds: Set<string>;
   playerRating: number;
   count: number;
+  targetHumanCount?: number;
 }): QuestionRow[] {
-  const { pool, recentQuestionIds, playerRating, count } = params;
+  const { pool, recentQuestionIds, playerRating, count, targetHumanCount } = params;
 
-  // Prefer unseen questions first, then fall back to the full pool if needed
   const unseen = pool.filter((q) => !recentQuestionIds.has(q.id));
   const seen = pool.filter((q) => recentQuestionIds.has(q.id));
 
   const rankByFit = (items: QuestionRow[]) =>
     secureShuffle(items).sort((a, b) => {
-      // Mix calibrated proximity to player rating with controlled randomness
       const diffA = Math.abs(a.difficulty - playerRating);
       const diffB = Math.abs(b.difficulty - playerRating);
-      return diffA * 0.4 - diffB * 0.4;
+      return diffA * 0.35 - diffB * 0.35;
     });
 
   const prioritized = [...rankByFit(unseen), ...rankByFit(seen)];
 
-  const targetHuman = Math.ceil(count / 2);
+  const targetHuman = targetHumanCount ?? Math.ceil(count / 2);
   const targetAi = count - targetHuman;
 
   const humans = prioritized.filter((q) => q.correctAnswer === "human");
@@ -77,11 +106,9 @@ function selectBalancedQuestions(params: {
   const usedIds = new Set<string>();
   const categoryCounts = new Map<string, number>();
 
-  const pickFrom = (candidates: QuestionRow[], needed: number) => {
-    // First pass: encourage category diversity (max 3 per category)
+  const pick = (candidates: QuestionRow[], needed: number) => {
     for (const q of candidates) {
-      if (chosen.length >= count) break;
-      if (needed <= 0) break;
+      if (chosen.length >= count || needed <= 0) break;
       if (usedIds.has(q.id)) continue;
       const catCount = categoryCounts.get(q.category) ?? 0;
       if (catCount >= 3) continue;
@@ -90,10 +117,8 @@ function selectBalancedQuestions(params: {
       categoryCounts.set(q.category, catCount + 1);
       needed -= 1;
     }
-    // Second pass: fill any remaining slots regardless of category cap
     for (const q of candidates) {
-      if (chosen.length >= count) break;
-      if (needed <= 0) break;
+      if (chosen.length >= count || needed <= 0) break;
       if (usedIds.has(q.id)) continue;
       chosen.push(q);
       usedIds.add(q.id);
@@ -101,11 +126,11 @@ function selectBalancedQuestions(params: {
     }
   };
 
-  pickFrom(humans, targetHuman);
-  pickFrom(ais, targetAi);
+  pick(humans, targetHuman);
+  pick(ais, targetAi);
 
   if (chosen.length < count) {
-    pickFrom(prioritized, count - chosen.length);
+    pick(prioritized, count - chosen.length);
   }
 
   return secureShuffle(chosen);
@@ -114,7 +139,7 @@ function selectBalancedQuestions(params: {
 export interface PublicQuestionDTO {
   id: string;
   position: number;
-  mode: GameMode;
+  mode: "visual" | "text";
   content: string;
   mediaUrl: string | null;
   category: string;
@@ -128,6 +153,7 @@ export interface AnsweredQuestionStateDTO extends PublicQuestionDTO {
   isCorrect?: boolean | null;
   explanation?: string;
   source?: string;
+  sourceUrl?: string;
   provenance?: string;
   xpAwarded?: number;
 }
@@ -150,22 +176,10 @@ export async function startGameSession(params: {
       throw new Error("Player not found");
     }
 
-    const pool = await tx
-      .select()
-      .from(questions)
-      .where(and(eq(questions.mode, mode), eq(questions.isPublished, true)));
-
-    if (pool.length < AIQ_CONFIG.questionsPerRound) {
-      throw new Error(
-        `Insufficient published questions for ${mode} mode (${pool.length}/${AIQ_CONFIG.questionsPerRound})`
-      );
-    }
-
-    // Gather question IDs seen by this player in their most recent 5 sessions
     const recentSessions = await tx
       .select({ id: gameSessions.id })
       .from(gameSessions)
-      .where(and(eq(gameSessions.playerId, playerId), eq(gameSessions.mode, mode)))
+      .where(eq(gameSessions.playerId, playerId))
       .orderBy(desc(gameSessions.startedAt))
       .limit(5);
 
@@ -181,13 +195,68 @@ export async function startGameSession(params: {
       }
     }
 
-    const modeRating = mode === "visual" ? player.visualRating : player.textRating;
-    const selected = selectBalancedQuestions({
-      pool,
-      recentQuestionIds,
-      playerRating: modeRating,
-      count: AIQ_CONFIG.questionsPerRound,
-    });
+    let selected: QuestionRow[] = [];
+
+    if (mode === "mixed") {
+      const allPublished = await tx
+        .select()
+        .from(questions)
+        .where(eq(questions.isPublished, true));
+
+      const visualPool = allPublished.filter((q) => q.mode === "visual");
+      const textPool = allPublished.filter((q) => q.mode === "text");
+
+      // Randomly pick between 5 and 9 visual items, remainder text (total 15)
+      const desiredVisuals = Math.min(
+        visualPool.length,
+        crypto.randomInt(5, 10)
+      );
+      const desiredTexts = AIQ_CONFIG.questionsPerRound - desiredVisuals;
+
+      if (textPool.length < desiredTexts) {
+        throw new Error("Insufficient published questions for mixed round.");
+      }
+
+      const visualHumanTarget = Math.floor(desiredVisuals / 2) + crypto.randomInt(0, 2);
+      const textHumanTarget = Math.ceil(AIQ_CONFIG.questionsPerRound / 2) - visualHumanTarget;
+
+      const pickedVisuals = pickFromPool({
+        pool: visualPool,
+        recentQuestionIds,
+        playerRating: player.visualRating,
+        count: desiredVisuals,
+        targetHumanCount: Math.max(1, Math.min(desiredVisuals - 1, visualHumanTarget)),
+      });
+
+      const pickedTexts = pickFromPool({
+        pool: textPool,
+        recentQuestionIds,
+        playerRating: player.textRating,
+        count: desiredTexts,
+        targetHumanCount: Math.max(1, Math.min(desiredTexts - 1, textHumanTarget)),
+      });
+
+      selected = secureShuffle([...pickedVisuals, ...pickedTexts]);
+    } else {
+      const pool = await tx
+        .select()
+        .from(questions)
+        .where(and(eq(questions.mode, mode), eq(questions.isPublished, true)));
+
+      if (pool.length < AIQ_CONFIG.questionsPerRound) {
+        throw new Error(
+          `Insufficient published questions for ${mode} mode (${pool.length}/${AIQ_CONFIG.questionsPerRound})`
+        );
+      }
+
+      const modeRating = mode === "visual" ? player.visualRating : player.textRating;
+      selected = pickFromPool({
+        pool,
+        recentQuestionIds,
+        playerRating: modeRating,
+        count: AIQ_CONFIG.questionsPerRound,
+      });
+    }
 
     const sessionId = crypto.randomUUID();
     await tx.insert(gameSessions).values({
@@ -265,12 +334,13 @@ export async function getSessionForPlayer(params: {
       selectedAnswer: sq.selectedAnswer,
     };
 
-    // Only expose answer key and explanation AFTER the user has answered or skipped
     if (isResolved) {
+      const { sourceLabel, sourceUrl } = formatQuestionSource(q);
       base.correctAnswer = q.correctAnswer;
       base.isCorrect = sq.isCorrect;
       base.explanation = q.explanation;
-      base.source = q.source;
+      base.source = sourceLabel;
+      base.sourceUrl = sourceUrl;
       base.provenance = q.provenance;
       base.xpAwarded = sq.xpAwarded;
     }
@@ -369,6 +439,8 @@ export async function submitQuestionAnswer(params: {
       return { status: "already_answered" as const };
     }
 
+    const { sourceLabel, sourceUrl } = formatQuestionSource(row.q);
+
     return {
       status: "ok" as const,
       data: {
@@ -376,7 +448,8 @@ export async function submitQuestionAnswer(params: {
         skipped: isSkipped,
         correctAnswer: row.q.correctAnswer,
         explanation: row.q.explanation,
-        source: row.q.source,
+        source: sourceLabel,
+        sourceUrl,
         provenance: row.q.provenance,
         pointsEarned,
       },
@@ -422,7 +495,6 @@ export async function completeGameSession(params: {
       return { status: "forbidden" as const };
     }
 
-    // Idempotent completion: return already-computed result if already completed
     if (session.status === "completed" && session.shareCode) {
       const [existingShare] = await tx
         .select()
@@ -435,6 +507,10 @@ export async function completeGameSession(params: {
           status: "ok" as const,
           alreadyCompleted: true,
           data: {
+            shareCode: existingShare.shareCode,
+            sessionId: existingShare.sessionId,
+            playerAlias: existingShare.playerAlias,
+            mode: existingShare.mode,
             rating: existingShare.rating,
             previousRating: existingShare.previousRating,
             accuracy: existingShare.accuracy,
@@ -444,12 +520,25 @@ export async function completeGameSession(params: {
             answeredCount: existingShare.answeredCount,
             totalQuestions: existingShare.totalQuestions,
             rank: existingShare.rank,
+            rankTagline: getRankForRating(existingShare.rating).tagline,
+            cardTheme: getRankForRating(existingShare.rating).cardTheme,
             percentile: existingShare.percentile,
+            topPercent:
+              existingShare.percentile !== null
+                ? Math.max(1, 100 - existingShare.percentile)
+                : computePercentileFromCohort(existingShare.rating, []).topPercent,
             cohortSize: existingShare.cohortSize,
+            percentileLabel:
+              existingShare.percentile !== null
+                ? existingShare.cohortSize >= 20
+                  ? `Top ${Math.max(1, 100 - existingShare.percentile)}% of ${existingShare.cohortSize} players`
+                  : `Top ${Math.max(1, 100 - existingShare.percentile)}%`
+                : `Top ${computePercentileFromCohort(existingShare.rating, []).topPercent}%`,
+            achievementLabel: existingShare.achievementLabel,
             achievement: existingShare.achievementLabel,
             statement: existingShare.statement,
-            shareCode: existingShare.shareCode,
             xpEarned: session.xpEarned,
+            createdAt: existingShare.createdAt.toISOString(),
             newlyUnlockedAchievements: [],
           },
         };
@@ -474,7 +563,6 @@ export async function completeGameSession(params: {
       };
     }
 
-    // Atomically claim completion lock
     const shareCode = generateShareCode(6);
     const [lockedSession] = await tx
       .update(gameSessions)
@@ -489,37 +577,6 @@ export async function completeGameSession(params: {
       .returning();
 
     if (!lockedSession) {
-      // Another concurrent request completed it first; read existing shareResult
-      const [existingShare] = await tx
-        .select()
-        .from(shareResults)
-        .where(eq(shareResults.sessionId, session.id))
-        .limit(1);
-
-      if (existingShare) {
-        return {
-          status: "ok" as const,
-          alreadyCompleted: true,
-          data: {
-            rating: existingShare.rating,
-            previousRating: existingShare.previousRating,
-            accuracy: existingShare.accuracy,
-            visualAccuracy: existingShare.visualAccuracy,
-            textAccuracy: existingShare.textAccuracy,
-            correctCount: existingShare.correctCount,
-            answeredCount: existingShare.answeredCount,
-            totalQuestions: existingShare.totalQuestions,
-            rank: existingShare.rank,
-            percentile: existingShare.percentile,
-            cohortSize: existingShare.cohortSize,
-            achievement: existingShare.achievementLabel,
-            statement: existingShare.statement,
-            shareCode: existingShare.shareCode,
-            xpEarned: session.xpEarned,
-            newlyUnlockedAchievements: [],
-          },
-        };
-      }
       return { status: "session_closed" as const };
     }
 
@@ -542,16 +599,27 @@ export async function completeGameSession(params: {
       }))
     );
 
-    const modeSim = simulateRoundRating(
-      session.mode === "visual" ? player.visualRating : player.textRating,
-      sessionRows.map(({ sq, q }) => ({
+    const visualRows = sessionRows.filter(({ q }) => q.mode === "visual");
+    const textRows = sessionRows.filter(({ q }) => q.mode === "text");
+
+    const visualSim = simulateRoundRating(
+      player.visualRating,
+      visualRows.map(({ sq, q }) => ({
         difficulty: q.difficulty,
         isCorrect: sq.isCorrect,
         skipped: sq.skipped,
       }))
     );
 
-    // Update per-question rating deltas
+    const textSim = simulateRoundRating(
+      player.textRating,
+      textRows.map(({ sq, q }) => ({
+        difficulty: q.difficulty,
+        isCorrect: sq.isCorrect,
+        skipped: sq.skipped,
+      }))
+    );
+
     let answerXpTotal = 0;
     let skipsCount = 0;
     let humanRoundTotal = 0;
@@ -587,31 +655,26 @@ export async function completeGameSession(params: {
     const roundXpEarned = answerXpTotal + AIQ_CONFIG.roundCompletionBonusXp;
     const newRating = clampRating(sim.finalRating);
     const newVisualRating =
-      session.mode === "visual" ? clampRating(modeSim.finalRating) : player.visualRating;
+      visualRows.length > 0 ? clampRating(visualSim.finalRating) : player.visualRating;
     const newTextRating =
-      session.mode === "text" ? clampRating(modeSim.finalRating) : player.textRating;
+      textRows.length > 0 ? clampRating(textSim.finalRating) : player.textRating;
 
     const newTotalRounds = player.totalRounds + 1;
     const newVisualRounds =
-      player.visualRounds + (session.mode === "visual" ? 1 : 0);
-    const newTextRounds = player.textRounds + (session.mode === "text" ? 1 : 0);
+      player.visualRounds + (visualRows.length > 0 ? 1 : 0);
+    const newTextRounds = player.textRounds + (textRows.length > 0 ? 1 : 0);
     const newTotalQuestions = player.totalQuestions + sim.answeredCount;
     const newTotalCorrect = player.totalCorrect + sim.correctCount;
-    const newVisualQuestions =
-      player.visualQuestions + (session.mode === "visual" ? sim.answeredCount : 0);
-    const newVisualCorrect =
-      player.visualCorrect + (session.mode === "visual" ? sim.correctCount : 0);
-    const newTextQuestions =
-      player.textQuestions + (session.mode === "text" ? sim.answeredCount : 0);
-    const newTextCorrect =
-      player.textCorrect + (session.mode === "text" ? sim.correctCount : 0);
+    const newVisualQuestions = player.visualQuestions + visualSim.answeredCount;
+    const newVisualCorrect = player.visualCorrect + visualSim.correctCount;
+    const newTextQuestions = player.textQuestions + textSim.answeredCount;
+    const newTextCorrect = player.textCorrect + textSim.correctCount;
 
     const newHumanTotal = player.humanTotal + humanRoundTotal;
     const newHumanCorrect = player.humanCorrect + humanRoundCorrect;
     const newAiTotal = player.aiTotal + aiRoundTotal;
     const newAiCorrect = player.aiCorrect + aiRoundCorrect;
 
-    // Track streak of >= 60% accuracy rounds
     const newCurrentStreak = sim.accuracy >= 60 ? player.currentStreak + 1 : 0;
     const newBestStreak = Math.max(player.bestStreak, newCurrentStreak);
     const newBestRating = Math.max(player.bestRating, newRating);
@@ -652,7 +715,6 @@ export async function completeGameSession(params: {
       })
       .where(eq(gameSessions.id, session.id));
 
-    // Calculate genuine percentile from eligible players (totalRounds >= 1)
     const eligibleRows = await tx
       .select({ rating: players.rating })
       .from(players)
@@ -663,7 +725,6 @@ export async function completeGameSession(params: {
       eligibleRows.map((r) => r.rating)
     );
 
-    // Evaluate achievements
     await ensureAchievementCatalogSeeded(tx);
     const existingEarned = await tx
       .select({ achievementId: playerAchievements.achievementId })
@@ -719,15 +780,20 @@ export async function completeGameSession(params: {
       mode: session.mode,
     });
 
-    const visualAccuracy =
-      newVisualQuestions > 0
+    const roundVisualAccuracy =
+      visualSim.answeredCount > 0
+        ? visualSim.accuracy
+        : newVisualQuestions > 0
         ? Math.round((newVisualCorrect / newVisualQuestions) * 100)
         : 0;
-    const textAccuracy =
-      newTextQuestions > 0
+    const roundTextAccuracy =
+      textSim.answeredCount > 0
+        ? textSim.accuracy
+        : newTextQuestions > 0
         ? Math.round((newTextCorrect / newTextQuestions) * 100)
         : 0;
 
+    const now = new Date();
     await tx.insert(shareResults).values({
       id: crypto.randomUUID(),
       shareCode,
@@ -738,8 +804,8 @@ export async function completeGameSession(params: {
       rating: newRating,
       previousRating: player.rating,
       accuracy: sim.accuracy,
-      visualAccuracy,
-      textAccuracy,
+      visualAccuracy: roundVisualAccuracy,
+      textAccuracy: roundTextAccuracy,
       correctCount: sim.correctCount,
       answeredCount: sim.answeredCount,
       totalQuestions: sessionRows.length,
@@ -748,27 +814,37 @@ export async function completeGameSession(params: {
       cohortSize: percentileResult.cohortSize,
       achievementLabel: funLabel,
       statement,
+      createdAt: now,
     });
 
     return {
       status: "ok" as const,
       alreadyCompleted: false,
       data: {
+        shareCode,
+        sessionId: session.id,
+        playerAlias: player.displayAlias,
+        mode: session.mode,
         rating: newRating,
         previousRating: player.rating,
         accuracy: sim.accuracy,
-        visualAccuracy,
-        textAccuracy,
+        visualAccuracy: roundVisualAccuracy,
+        textAccuracy: roundTextAccuracy,
         correctCount: sim.correctCount,
         answeredCount: sim.answeredCount,
         totalQuestions: sessionRows.length,
         rank: rankDef.title,
+        rankTagline: rankDef.tagline,
+        cardTheme: rankDef.cardTheme,
         percentile: percentileResult.percentile,
+        topPercent: percentileResult.topPercent,
         cohortSize: percentileResult.cohortSize,
+        percentileLabel: percentileResult.label,
+        achievementLabel: funLabel,
         achievement: funLabel,
         statement,
-        shareCode,
         xpEarned: roundXpEarned,
+        createdAt: now.toISOString(),
         newlyUnlockedAchievements: newlyUnlocked.map((a) => ({
           code: a.code,
           name: a.name,

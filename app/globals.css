@@ -1,26 +1,76 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --aiq-mint: #72f2a1;
+  --aiq-mint-soft: #8bf5b2;
+  --aiq-forest: #053d2e;
+  --aiq-forest-muted: #245c4b;
+  --aiq-cream: #faf8f1;
+  --aiq-yellow: #faff8b;
+  --aiq-pink: #ffc9db;
+  --aiq-lavender: #e5b8ff;
+  --aiq-cyan: #9eebff;
+  --aiq-orange: #ff9f43;
+  --aiq-blue: #4c8dff;
+  --aiq-success: #24c97a;
+  --aiq-error: #ff5d78;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-display: var(--font-display);
+  --font-sans: var(--font-sans);
+  --font-reading: var(--font-reading);
+  --font-script: var(--font-script);
+  --font-mono: var(--font-mono);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--aiq-mint);
+  color: var(--aiq-forest);
+  font-family: var(--font-sans), system-ui, sans-serif;
+}
+
+.font-display-chunky {
+  font-family: var(--font-display), system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.font-reading-normal {
+  font-family: var(--font-reading), system-ui, -apple-system, sans-serif;
+}
+
+.font-script-note {
+  font-family: var(--font-script), cursive;
+}
+
+.tabular-nums-strict {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile reference-style pill & card shadows */
+.tactile-pill {
+  border: 2px solid #053d2e;
+  box-shadow: 0 3px 0 #053d2e;
+  transition: transform 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+
+.tactile-pill:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 0 #053d2e;
+}
+
+.tactile-pill:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #053d2e;
+}
+
+.tactile-card {
+  border: 2.5px solid #053d2e;
+  box-shadow: 0 6px 0 #053d2e;
+}
+
+.display-outline-light {
+  color: #faf8f1;
+  -webkit-text-stroke: 2px #053d2e;
+  text-shadow: 0 4px 0 #053d2e;
 }
