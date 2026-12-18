@@ -1,6 +1,5 @@
-import { and, desc, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { players } from "@/drizzle/schema";
+import { connectToDatabase } from "@/lib/db";
+import { PlayerModel } from "@/lib/db/models";
 import { getRankForRating } from "@/features/aiq/ranking";
 import { E2E_TEST_ALIAS_PREFIX } from "@/lib/auth/player";
 
@@ -26,50 +25,47 @@ export async function getLeaderboardEntries(params: {
 }) {
   const { tab, page } = params;
   const offset = (page - 1) * LEADERBOARD_PAGE_SIZE;
-  const e2eAliasPattern = `${E2E_TEST_ALIAS_PREFIX}%`;
+  await connectToDatabase();
 
   // Require at least 1 completed round so unplayed visitors never clutter rankings
-  const completedRoundWhere =
+  const completedRoundFilter =
     tab === "visual"
-      ? sql`${players.visualRounds} >= 1`
+      ? { visualRounds: { $gte: 1 } }
       : tab === "text"
-      ? sql`${players.textRounds} >= 1`
-      : sql`${players.totalRounds} >= 1`;
-  const eligibleWhere = and(
-    sql`${players.displayAlias} NOT LIKE ${e2eAliasPattern}`,
-    completedRoundWhere
-  );
+      ? { textRounds: { $gte: 1 } }
+      : { totalRounds: { $gte: 1 } };
+  const eligibleFilter = {
+    displayAlias: { $not: new RegExp(`^${E2E_TEST_ALIAS_PREFIX}`) },
+    ...completedRoundFilter,
+  };
 
-  const [{ totalCount }] = await db
-    .select({ totalCount: sql<number>`count(*)::int` })
-    .from(players)
-    .where(eligibleWhere);
+  const totalCount = await PlayerModel.countDocuments(eligibleFilter).exec();
 
-  const orderExpr =
+  const orderExpr: Record<string, 1 | -1> =
     tab === "visual"
-      ? [desc(players.visualRating), desc(players.visualCorrect)]
+      ? { visualRating: -1 as const, visualCorrect: -1 as const }
       : tab === "text"
-      ? [desc(players.textRating), desc(players.textCorrect)]
+      ? { textRating: -1 as const, textCorrect: -1 as const }
       : tab === "improved"
-      ? [desc(sql`(${players.rating} - 100)`), desc(players.totalRounds)]
-      : [desc(players.rating), desc(players.totalCorrect)];
+      ? { rating: -1 as const, totalRounds: -1 as const }
+      : { rating: -1 as const, totalCorrect: -1 as const };
 
-  const rows = await db
+  const rows = await PlayerModel.find(eligibleFilter)
     .select({
-      displayAlias: players.displayAlias,
-      rating: players.rating,
-      visualRating: players.visualRating,
-      textRating: players.textRating,
-      bestRating: players.bestRating,
-      totalRounds: players.totalRounds,
-      totalQuestions: players.totalQuestions,
-      totalCorrect: players.totalCorrect,
+      displayAlias: 1,
+      rating: 1,
+      visualRating: 1,
+      textRating: 1,
+      bestRating: 1,
+      totalRounds: 1,
+      totalQuestions: 1,
+      totalCorrect: 1,
     })
-    .from(players)
-    .where(eligibleWhere)
-    .orderBy(...orderExpr)
+    .sort(orderExpr)
     .limit(LEADERBOARD_PAGE_SIZE)
-    .offset(offset);
+    .skip(offset)
+    .lean()
+    .exec();
 
   const entries: LeaderboardEntryDTO[] = rows.map((r, idx) => ({
     position: offset + idx + 1,
@@ -97,8 +93,8 @@ export async function getLeaderboardEntries(params: {
     tab,
     page,
     pageSize: LEADERBOARD_PAGE_SIZE,
-    totalCount: totalCount ?? 0,
-    totalPages: Math.max(1, Math.ceil((totalCount ?? 0) / LEADERBOARD_PAGE_SIZE)),
+    totalCount,
+    totalPages: Math.max(1, Math.ceil(totalCount / LEADERBOARD_PAGE_SIZE)),
     entries,
   };
 }

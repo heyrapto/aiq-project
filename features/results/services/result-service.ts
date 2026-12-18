@@ -1,12 +1,11 @@
-import { desc, eq, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import { connectToDatabase } from "@/lib/db";
 import {
-  achievements,
-  gameSessions,
-  playerAchievements,
-  players,
-  shareResults,
-} from "@/drizzle/schema";
+  AchievementModel,
+  GameSessionModel,
+  PlayerAchievementModel,
+  PlayerModel,
+  ShareResultModel,
+} from "@/lib/db/models";
 import { getRankForRating } from "@/features/aiq/ranking";
 import {
   computePercentileFromCohort,
@@ -41,14 +40,16 @@ export interface PublicShareResultDTO {
 export async function getShareResultByCode(
   codeOrSessionId: string
 ): Promise<PublicShareResultDTO | null> {
+  await connectToDatabase();
   const normalized = codeOrSessionId.trim();
-  const [row] = await db
-    .select()
-    .from(shareResults)
-    .where(
-      sql`${shareResults.shareCode} = ${normalized.toUpperCase()} OR ${shareResults.sessionId} = ${normalized}`
-    )
-    .limit(1);
+  const row = await ShareResultModel.findOne({
+    $or: [
+      { shareCode: normalized.toUpperCase() },
+      { sessionId: normalized },
+    ],
+  })
+    .lean()
+    .exec();
 
   if (!row) return null;
 
@@ -58,7 +59,9 @@ export async function getShareResultByCode(
   const fallbackStanding = computePercentileFromCohort(row.rating, []);
   const effectivePercentile = row.percentile ?? fallbackStanding.percentile;
   const topPercent =
-    effectivePercentile !== null ? Math.max(1, 100 - effectivePercentile) : fallbackStanding.topPercent;
+    effectivePercentile !== null
+      ? Math.max(1, 100 - effectivePercentile)
+      : fallbackStanding.topPercent;
 
   const percentileLabel = isReliable
     ? `Top ${topPercent}% of ${row.cohortSize} players`
@@ -91,45 +94,58 @@ export async function getShareResultByCode(
 }
 
 export async function getPlayerStatsSummary(playerId: string) {
-  const [player] = await db
-    .select()
-    .from(players)
-    .where(eq(players.id, playerId))
-    .limit(1);
+  await connectToDatabase();
+  const player = await PlayerModel.findOne({ id: playerId }).lean().exec();
 
   if (!player) return null;
 
-  const earned = await db
-    .select({
-      code: achievements.code,
-      name: achievements.name,
-      description: achievements.description,
-      icon: achievements.icon,
-      earnedAt: playerAchievements.earnedAt,
-    })
-    .from(playerAchievements)
-    .innerJoin(achievements, eq(playerAchievements.achievementId, achievements.id))
-    .where(eq(playerAchievements.playerId, player.id))
-    .orderBy(desc(playerAchievements.earnedAt));
+  const [earnedRows, recentRounds] = await Promise.all([
+    PlayerAchievementModel.find({ playerId: player.id })
+      .sort({ earnedAt: -1 })
+      .lean()
+      .exec(),
+    GameSessionModel.find({ playerId: player.id, status: "completed" })
+      .select({
+        _id: 0,
+        id: 1,
+        mode: 1,
+        finalRating: 1,
+        initialRating: 1,
+        roundAccuracy: 1,
+        xpEarned: 1,
+        shareCode: 1,
+        completedAt: 1,
+      })
+      .sort({ completedAt: -1 })
+      .limit(8)
+      .lean()
+      .exec(),
+  ]);
+  const achievementIds = earnedRows.map((earned) => earned.achievementId);
+  const achievementRows = await AchievementModel.find({
+    id: { $in: achievementIds },
+  })
+    .lean()
+    .exec();
+  const achievementsById = new Map(
+    achievementRows.map((achievement) => [achievement.id, achievement])
+  );
+  const earned = earnedRows.map((row) => {
+    const achievement = achievementsById.get(row.achievementId);
+    if (!achievement) {
+      throw new Error(
+        `Achievement ${row.achievementId} is missing for player ${player.id}`
+      );
+    }
 
-  const recentRounds = await db
-    .select({
-      id: gameSessions.id,
-      mode: gameSessions.mode,
-      finalRating: gameSessions.finalRating,
-      initialRating: gameSessions.initialRating,
-      roundAccuracy: gameSessions.roundAccuracy,
-      xpEarned: gameSessions.xpEarned,
-      shareCode: gameSessions.shareCode,
-      completedAt: gameSessions.completedAt,
-    })
-    .from(gameSessions)
-    .where(
-      sql`${gameSessions.playerId} = ${player.id} AND ${gameSessions.status} = 'completed'`
-    )
-    .orderBy(desc(gameSessions.completedAt))
-    .limit(8);
-
+    return {
+      code: achievement.code,
+      name: achievement.name,
+      description: achievement.description,
+      icon: achievement.icon,
+      earnedAt: row.earnedAt,
+    };
+  });
   const rank = getRankForRating(player.rating);
 
   return {
@@ -158,13 +174,13 @@ export async function getPlayerStatsSummary(playerId: string) {
         : 0,
     currentStreak: player.currentStreak,
     bestStreak: player.bestStreak,
-    achievements: earned.map((e) => ({
-      ...e,
-      earnedAt: e.earnedAt.toISOString(),
+    achievements: earned.map((achievement) => ({
+      ...achievement,
+      earnedAt: achievement.earnedAt.toISOString(),
     })),
-    recentRounds: recentRounds.map((r) => ({
-      ...r,
-      completedAt: r.completedAt?.toISOString() ?? null,
+    recentRounds: recentRounds.map((round) => ({
+      ...round,
+      completedAt: round.completedAt?.toISOString() ?? null,
     })),
   };
 }

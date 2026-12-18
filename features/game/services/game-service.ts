@@ -1,16 +1,16 @@
 import crypto from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
-import { db } from "@/lib/db";
+import type { ClientSession } from "mongoose";
+import { connectToDatabase, withMongoTransaction } from "@/lib/db";
 import {
-  achievements,
-  gameSessionQuestions,
-  gameSessions,
-  playerAchievements,
-  players,
-  questions,
-  shareResults,
+  AchievementModel,
+  GameSessionModel,
+  GameSessionQuestionModel,
+  PlayerAchievementModel,
+  PlayerModel,
+  QuestionModel,
+  ShareResultModel,
   type QuestionRow,
-} from "@/drizzle/schema";
+} from "@/lib/db/models";
 import {
   AIQ_CONFIG,
   calculateAnswerXp,
@@ -24,6 +24,7 @@ import {
   evaluateUnlockedAchievements,
   pickPrimaryFunLabel,
 } from "@/features/aiq/achievements";
+import { E2E_TEST_ALIAS_PREFIX } from "@/lib/auth/player";
 import type { AnswerChoice, GameMode } from "@/lib/validation/schemas";
 
 const SHARE_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -61,8 +62,10 @@ export function formatQuestionSource(q: {
     };
   }
 
-  // Map curated text benchmark sources to their verified public origin URLs
-  if (q.provenance.includes("multi_domain") || q.source.includes("acmc/multi_domain")) {
+  if (
+    q.provenance.includes("multi_domain") ||
+    q.source.includes("acmc/multi_domain")
+  ) {
     return {
       sourceLabel: q.source,
       sourceUrl: "https://huggingface.co/datasets/acmc/multi_domain_ai_human_text",
@@ -95,10 +98,8 @@ function pickFromPool(params: {
     });
 
   const prioritized = [...rankByFit(unseen), ...rankByFit(seen)];
-
   const targetHuman = targetHumanCount ?? Math.ceil(count / 2);
   const targetAi = count - targetHuman;
-
   const humans = prioritized.filter((q) => q.correctAnswer === "human");
   const ais = prioritized.filter((q) => q.correctAnswer === "ai");
 
@@ -128,10 +129,7 @@ function pickFromPool(params: {
 
   pick(humans, targetHuman);
   pick(ais, targetAi);
-
-  if (chosen.length < count) {
-    pick(prioritized, count - chosen.length);
-  }
+  if (chosen.length < count) pick(prioritized, count - chosen.length);
 
   return secureShuffle(chosen);
 }
@@ -165,84 +163,87 @@ export async function startGameSession(params: {
 }) {
   const { playerId, mode, challengeCode } = params;
 
-  return db.transaction(async (tx) => {
-    const [player] = await tx
-      .select()
-      .from(players)
-      .where(eq(players.id, playerId))
-      .limit(1);
+  return withMongoTransaction(async (mongoSession) => {
+    const player = await PlayerModel.findOne({ id: playerId })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    if (!player) throw new Error("Player not found");
 
-    if (!player) {
-      throw new Error("Player not found");
-    }
-
-    const recentSessions = await tx
-      .select({ id: gameSessions.id })
-      .from(gameSessions)
-      .where(eq(gameSessions.playerId, playerId))
-      .orderBy(desc(gameSessions.startedAt))
-      .limit(5);
+    const recentSessions = await GameSessionModel.find({ playerId })
+      .select({ _id: 0, id: 1 })
+      .sort({ startedAt: -1 })
+      .limit(5)
+      .session(mongoSession)
+      .lean()
+      .exec();
 
     const recentQuestionIds = new Set<string>();
     if (recentSessions.length > 0) {
-      const recentIds = recentSessions.map((s) => s.id);
-      const recentRows = await tx
-        .select({ questionId: gameSessionQuestions.questionId })
-        .from(gameSessionQuestions)
-        .where(inArray(gameSessionQuestions.sessionId, recentIds));
-      for (const r of recentRows) {
-        recentQuestionIds.add(r.questionId);
-      }
+      const recentIds = recentSessions.map((session) => session.id);
+      const recentRows = await GameSessionQuestionModel.find({
+        sessionId: { $in: recentIds },
+      })
+        .select({ _id: 0, questionId: 1 })
+        .session(mongoSession)
+        .lean()
+        .exec();
+      for (const row of recentRows) recentQuestionIds.add(row.questionId);
     }
 
     let selected: QuestionRow[] = [];
 
     if (mode === "mixed") {
-      const allPublished = await tx
-        .select()
-        .from(questions)
-        .where(eq(questions.isPublished, true));
+      const allPublished = await QuestionModel.find({ isPublished: true })
+        .session(mongoSession)
+        .lean()
+        .exec();
+      const visualPool = allPublished.filter((question) => question.mode === "visual");
+      const textPool = allPublished.filter((question) => question.mode === "text");
 
-      const visualPool = allPublished.filter((q) => q.mode === "visual");
-      const textPool = allPublished.filter((q) => q.mode === "text");
-
-      // Randomly pick between 5 and 9 visual items, remainder text (total 15)
       const desiredVisuals = Math.min(
         visualPool.length,
         crypto.randomInt(5, 10)
       );
       const desiredTexts = AIQ_CONFIG.questionsPerRound - desiredVisuals;
-
       if (textPool.length < desiredTexts) {
         throw new Error("Insufficient published questions for mixed round.");
       }
 
-      const visualHumanTarget = Math.floor(desiredVisuals / 2) + crypto.randomInt(0, 2);
-      const textHumanTarget = Math.ceil(AIQ_CONFIG.questionsPerRound / 2) - visualHumanTarget;
+      const visualHumanTarget =
+        Math.floor(desiredVisuals / 2) + crypto.randomInt(0, 2);
+      const textHumanTarget =
+        Math.ceil(AIQ_CONFIG.questionsPerRound / 2) - visualHumanTarget;
 
       const pickedVisuals = pickFromPool({
         pool: visualPool,
         recentQuestionIds,
         playerRating: player.visualRating,
         count: desiredVisuals,
-        targetHumanCount: Math.max(1, Math.min(desiredVisuals - 1, visualHumanTarget)),
+        targetHumanCount: Math.max(
+          1,
+          Math.min(desiredVisuals - 1, visualHumanTarget)
+        ),
       });
-
       const pickedTexts = pickFromPool({
         pool: textPool,
         recentQuestionIds,
         playerRating: player.textRating,
         count: desiredTexts,
-        targetHumanCount: Math.max(1, Math.min(desiredTexts - 1, textHumanTarget)),
+        targetHumanCount: Math.max(
+          1,
+          Math.min(desiredTexts - 1, textHumanTarget)
+        ),
       });
-
       selected = secureShuffle([...pickedVisuals, ...pickedTexts]);
     } else {
-      const pool = await tx
-        .select()
-        .from(questions)
-        .where(and(eq(questions.mode, mode), eq(questions.isPublished, true)));
-
+      const pool = await QuestionModel.find({
+        mode,
+        isPublished: true,
+      })
+        .session(mongoSession)
+        .lean()
+        .exec();
       if (pool.length < AIQ_CONFIG.questionsPerRound) {
         throw new Error(
           `Insufficient published questions for ${mode} mode (${pool.length}/${AIQ_CONFIG.questionsPerRound})`
@@ -259,33 +260,40 @@ export async function startGameSession(params: {
     }
 
     const sessionId = crypto.randomUUID();
-    await tx.insert(gameSessions).values({
-      id: sessionId,
-      playerId,
-      mode,
-      status: "active",
-      referredByShareCode: challengeCode ?? null,
-      initialRating: player.rating,
-    });
+    await GameSessionModel.create(
+      [
+        {
+          id: sessionId,
+          playerId,
+          mode,
+          status: "active",
+          referredByShareCode: challengeCode ?? null,
+          initialRating: player.rating,
+        },
+      ],
+      { session: mongoSession }
+    );
+    await GameSessionQuestionModel.insertMany(
+      selected.map((question, index) => ({
+        id: crypto.randomUUID(),
+        sessionId,
+        questionId: question.id,
+        position: index + 1,
+        skipped: false,
+      })),
+      { session: mongoSession }
+    );
 
-    const sessionQuestionRows = selected.map((q, idx) => ({
-      id: crypto.randomUUID(),
-      sessionId,
-      questionId: q.id,
-      position: idx + 1,
-      skipped: false,
-    }));
-
-    await tx.insert(gameSessionQuestions).values(sessionQuestionRows);
-
-    const publicQuestions: PublicQuestionDTO[] = selected.map((q, idx) => ({
-      id: q.id,
-      position: idx + 1,
-      mode: q.mode,
-      content: q.content,
-      mediaUrl: q.mediaUrl,
-      category: q.category,
-    }));
+    const publicQuestions: PublicQuestionDTO[] = selected.map(
+      (question, index) => ({
+        id: question.id,
+        position: index + 1,
+        mode: question.mode,
+        content: question.content,
+        mediaUrl: question.mediaUrl,
+        category: question.category,
+      })
+    );
 
     return {
       sessionId,
@@ -300,51 +308,53 @@ export async function getSessionForPlayer(params: {
   sessionId: string;
   playerId: string;
 }) {
-  const [session] = await db
-    .select()
-    .from(gameSessions)
-    .where(eq(gameSessions.id, params.sessionId))
-    .limit(1);
+  await connectToDatabase();
+  const session = await GameSessionModel.findOne({ id: params.sessionId })
+    .lean()
+    .exec();
+  if (!session || session.playerId !== params.playerId) return null;
 
-  if (!session || session.playerId !== params.playerId) {
-    return null;
-  }
+  const sessionQuestions = await GameSessionQuestionModel.find({
+    sessionId: session.id,
+  })
+    .sort({ position: 1 })
+    .lean()
+    .exec();
+  const questionIds = sessionQuestions.map((row) => row.questionId);
+  const questions = await QuestionModel.find({ id: { $in: questionIds } })
+    .lean()
+    .exec();
+  const questionsById = new Map(questions.map((question) => [question.id, question]));
 
-  const rows = await db
-    .select({
-      sq: gameSessionQuestions,
-      q: questions,
-    })
-    .from(gameSessionQuestions)
-    .innerJoin(questions, eq(gameSessionQuestions.questionId, questions.id))
-    .where(eq(gameSessionQuestions.sessionId, session.id))
-    .orderBy(asc(gameSessionQuestions.position));
+  const items: AnsweredQuestionStateDTO[] = sessionQuestions.map((sq) => {
+    const question = questionsById.get(sq.questionId);
+    if (!question) {
+      throw new Error(`Question ${sq.questionId} is missing from the catalog`);
+    }
 
-  const items: AnsweredQuestionStateDTO[] = rows.map(({ sq, q }) => {
     const isResolved = sq.answeredAt !== null;
     const base: AnsweredQuestionStateDTO = {
-      id: q.id,
+      id: question.id,
       position: sq.position,
-      mode: q.mode,
-      content: q.content,
-      mediaUrl: q.mediaUrl,
-      category: q.category,
+      mode: question.mode,
+      content: question.content,
+      mediaUrl: question.mediaUrl,
+      category: question.category,
       answered: isResolved,
       skipped: sq.skipped,
       selectedAnswer: sq.selectedAnswer,
     };
 
     if (isResolved) {
-      const { sourceLabel, sourceUrl } = formatQuestionSource(q);
-      base.correctAnswer = q.correctAnswer;
+      const { sourceLabel, sourceUrl } = formatQuestionSource(question);
+      base.correctAnswer = question.correctAnswer;
       base.isCorrect = sq.isCorrect;
-      base.explanation = q.explanation;
+      base.explanation = question.explanation;
       base.source = sourceLabel;
       base.sourceUrl = sourceUrl;
-      base.provenance = q.provenance;
+      base.provenance = question.provenance;
       base.xpAwarded = sq.xpAwarded;
     }
-
     return base;
   });
 
@@ -366,91 +376,87 @@ export async function submitQuestionAnswer(params: {
   skip?: boolean;
   responseTimeMs?: number;
 }) {
-  const { sessionId, playerId, questionId, answer, skip = false, responseTimeMs } =
-    params;
+  const {
+    sessionId,
+    playerId,
+    questionId,
+    answer,
+    skip = false,
+    responseTimeMs,
+  } = params;
 
-  return db.transaction(async (tx) => {
-    const [session] = await tx
-      .select()
-      .from(gameSessions)
-      .where(eq(gameSessions.id, sessionId))
-      .limit(1);
-
-    if (!session) {
-      return { status: "not_found" as const };
-    }
-    if (session.playerId !== playerId) {
+  return withMongoTransaction(async (mongoSession) => {
+    const gameSession = await GameSessionModel.findOne({ id: sessionId })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    if (!gameSession) return { status: "not_found" as const };
+    if (gameSession.playerId !== playerId) {
       return { status: "forbidden" as const };
     }
-    if (session.status !== "active") {
+    if (gameSession.status !== "active") {
       return { status: "session_closed" as const };
     }
 
-    const [row] = await tx
-      .select({
-        sq: gameSessionQuestions,
-        q: questions,
-      })
-      .from(gameSessionQuestions)
-      .innerJoin(questions, eq(gameSessionQuestions.questionId, questions.id))
-      .where(
-        and(
-          eq(gameSessionQuestions.sessionId, sessionId),
-          eq(gameSessionQuestions.questionId, questionId)
-        )
-      )
-      .limit(1);
-
-    if (!row) {
+    const sessionQuestion = await GameSessionQuestionModel.findOne({
+      sessionId,
+      questionId,
+    })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    if (!sessionQuestion) {
       return { status: "question_not_in_session" as const };
     }
-
-    if (row.sq.answeredAt !== null) {
+    if (sessionQuestion.answeredAt !== null) {
       return { status: "already_answered" as const };
+    }
+
+    const question = await QuestionModel.findOne({ id: questionId })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    if (!question) {
+      throw new Error(`Question ${questionId} is missing from the catalog`);
     }
 
     const isSkipped = Boolean(skip);
-    const isCorrect = isSkipped ? null : answer === row.q.correctAnswer;
+    const isCorrect = isSkipped ? null : answer === question.correctAnswer;
     const pointsEarned = calculateAnswerXp({
       isCorrect: Boolean(isCorrect),
-      questionDifficulty: row.q.difficulty,
+      questionDifficulty: question.difficulty,
       skipped: isSkipped,
     });
 
-    const [updated] = await tx
-      .update(gameSessionQuestions)
-      .set({
-        selectedAnswer: isSkipped ? null : answer ?? null,
-        isCorrect,
-        skipped: isSkipped,
-        xpAwarded: pointsEarned,
-        responseTimeMs: responseTimeMs ?? null,
-        answeredAt: new Date(),
-      })
-      .where(
-        and(
-          eq(gameSessionQuestions.id, row.sq.id),
-          sql`${gameSessionQuestions.answeredAt} IS NULL`
-        )
-      )
-      .returning();
+    const updated = await GameSessionQuestionModel.findOneAndUpdate(
+      { id: sessionQuestion.id, answeredAt: null },
+      {
+        $set: {
+          selectedAnswer: isSkipped ? null : answer ?? null,
+          isCorrect,
+          skipped: isSkipped,
+          xpAwarded: pointsEarned,
+          responseTimeMs: responseTimeMs ?? null,
+          answeredAt: new Date(),
+        },
+      },
+      { new: true, session: mongoSession }
+    )
+      .lean()
+      .exec();
+    if (!updated) return { status: "already_answered" as const };
 
-    if (!updated) {
-      return { status: "already_answered" as const };
-    }
-
-    const { sourceLabel, sourceUrl } = formatQuestionSource(row.q);
-
+    const { sourceLabel, sourceUrl } = formatQuestionSource(question);
     return {
       status: "ok" as const,
       data: {
         correct: Boolean(isCorrect),
         skipped: isSkipped,
-        correctAnswer: row.q.correctAnswer,
-        explanation: row.q.explanation,
+        correctAnswer: question.correctAnswer,
+        explanation: question.explanation,
         source: sourceLabel,
         sourceUrl,
-        provenance: row.q.provenance,
+        provenance: question.provenance,
         pointsEarned,
       },
     };
@@ -458,20 +464,23 @@ export async function submitQuestionAnswer(params: {
 }
 
 async function ensureAchievementCatalogSeeded(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0]
+  mongoSession: ClientSession
 ) {
   for (const item of ACHIEVEMENT_CATALOG) {
-    await tx
-      .insert(achievements)
-      .values({
-        id: item.code,
-        code: item.code,
-        name: item.name,
-        description: item.description,
-        icon: item.icon,
-        criteria: item.criteria,
-      })
-      .onConflictDoNothing({ target: achievements.code });
+    await AchievementModel.updateOne(
+      { code: item.code },
+      {
+        $setOnInsert: {
+          id: item.code,
+          code: item.code,
+          name: item.name,
+          description: item.description,
+          icon: item.icon,
+          criteria: item.criteria,
+        },
+      },
+      { upsert: true, session: mongoSession }
+    ).exec();
   }
 }
 
@@ -481,28 +490,30 @@ export async function completeGameSession(params: {
 }) {
   const { sessionId, playerId } = params;
 
-  return db.transaction(async (tx) => {
-    const [session] = await tx
-      .select()
-      .from(gameSessions)
-      .where(eq(gameSessions.id, sessionId))
-      .limit(1);
-
-    if (!session) {
-      return { status: "not_found" as const };
-    }
-    if (session.playerId !== playerId) {
+  return withMongoTransaction(async (mongoSession) => {
+    const gameSession = await GameSessionModel.findOne({ id: sessionId })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    if (!gameSession) return { status: "not_found" as const };
+    if (gameSession.playerId !== playerId) {
       return { status: "forbidden" as const };
     }
 
-    if (session.status === "completed" && session.shareCode) {
-      const [existingShare] = await tx
-        .select()
-        .from(shareResults)
-        .where(eq(shareResults.sessionId, session.id))
-        .limit(1);
-
+    if (gameSession.status === "completed" && gameSession.shareCode) {
+      const existingShare = await ShareResultModel.findOne({
+        sessionId: gameSession.id,
+      })
+        .session(mongoSession)
+        .lean()
+        .exec();
       if (existingShare) {
+        const existingRank = getRankForRating(existingShare.rating);
+        const fallback = computePercentileFromCohort(existingShare.rating, []);
+        const topPercent =
+          existingShare.percentile !== null
+            ? Math.max(1, 100 - existingShare.percentile)
+            : fallback.topPercent;
         return {
           status: "ok" as const,
           alreadyCompleted: true,
@@ -520,24 +531,21 @@ export async function completeGameSession(params: {
             answeredCount: existingShare.answeredCount,
             totalQuestions: existingShare.totalQuestions,
             rank: existingShare.rank,
-            rankTagline: getRankForRating(existingShare.rating).tagline,
-            cardTheme: getRankForRating(existingShare.rating).cardTheme,
+            rankTagline: existingRank.tagline,
+            cardTheme: existingRank.cardTheme,
             percentile: existingShare.percentile,
-            topPercent:
-              existingShare.percentile !== null
-                ? Math.max(1, 100 - existingShare.percentile)
-                : computePercentileFromCohort(existingShare.rating, []).topPercent,
+            topPercent,
             cohortSize: existingShare.cohortSize,
             percentileLabel:
               existingShare.percentile !== null
                 ? existingShare.cohortSize >= 20
-                  ? `Top ${Math.max(1, 100 - existingShare.percentile)}% of ${existingShare.cohortSize} players`
-                  : `Top ${Math.max(1, 100 - existingShare.percentile)}%`
-                : `Top ${computePercentileFromCohort(existingShare.rating, []).topPercent}%`,
+                  ? `Top ${topPercent}% of ${existingShare.cohortSize} players`
+                  : `Top ${topPercent}%`
+                : `Top ${fallback.topPercent}%`,
             achievementLabel: existingShare.achievementLabel,
             achievement: existingShare.achievementLabel,
             statement: existingShare.statement,
-            xpEarned: session.xpEarned,
+            xpEarned: gameSession.xpEarned,
             createdAt: existingShare.createdAt.toISOString(),
             newlyUnlockedAchievements: [],
           },
@@ -545,50 +553,55 @@ export async function completeGameSession(params: {
       }
     }
 
-    const sessionRows = await tx
-      .select({
-        sq: gameSessionQuestions,
-        q: questions,
-      })
-      .from(gameSessionQuestions)
-      .innerJoin(questions, eq(gameSessionQuestions.questionId, questions.id))
-      .where(eq(gameSessionQuestions.sessionId, session.id))
-      .orderBy(asc(gameSessionQuestions.position));
+    const sessionQuestionRows = await GameSessionQuestionModel.find({
+      sessionId: gameSession.id,
+    })
+      .sort({ position: 1 })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    const questionIds = sessionQuestionRows.map((row) => row.questionId);
+    const questionRows = await QuestionModel.find({ id: { $in: questionIds } })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    const questionsById = new Map(
+      questionRows.map((question) => [question.id, question])
+    );
+    const sessionRows = sessionQuestionRows.map((sq) => {
+      const question = questionsById.get(sq.questionId);
+      if (!question) {
+        throw new Error(`Question ${sq.questionId} is missing from the catalog`);
+      }
+      return { sq, q: question };
+    });
 
-    const unanswered = sessionRows.filter((r) => r.sq.answeredAt === null);
+    const unanswered = sessionRows.filter((row) => row.sq.answeredAt === null);
     if (unanswered.length > 0) {
-      return {
-        status: "incomplete" as const,
-        remaining: unanswered.length,
-      };
+      return { status: "incomplete" as const, remaining: unanswered.length };
     }
 
     const shareCode = generateShareCode(6);
-    const [lockedSession] = await tx
-      .update(gameSessions)
-      .set({
-        status: "completed",
-        completedAt: new Date(),
-        shareCode,
-      })
-      .where(
-        and(eq(gameSessions.id, session.id), eq(gameSessions.status, "active"))
-      )
-      .returning();
+    const lockedSession = await GameSessionModel.findOneAndUpdate(
+      { id: gameSession.id, status: "active" },
+      {
+        $set: {
+          status: "completed",
+          completedAt: new Date(),
+          shareCode,
+        },
+      },
+      { new: true, session: mongoSession }
+    )
+      .lean()
+      .exec();
+    if (!lockedSession) return { status: "session_closed" as const };
 
-    if (!lockedSession) {
-      return { status: "session_closed" as const };
-    }
-
-    const [player] = await tx
-      .select()
-      .from(players)
-      .where(eq(players.id, playerId))
-      .limit(1);
-
-    if (!player) {
-      throw new Error("Player missing during completion");
-    }
+    const player = await PlayerModel.findOne({ id: playerId })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    if (!player) throw new Error("Player missing during completion");
 
     const sim = simulateRoundRating(
       player.rating,
@@ -598,10 +611,8 @@ export async function completeGameSession(params: {
         skipped: sq.skipped,
       }))
     );
-
     const visualRows = sessionRows.filter(({ q }) => q.mode === "visual");
     const textRows = sessionRows.filter(({ q }) => q.mode === "text");
-
     const visualSim = simulateRoundRating(
       player.visualRating,
       visualRows.map(({ sq, q }) => ({
@@ -610,7 +621,6 @@ export async function completeGameSession(params: {
         skipped: sq.skipped,
       }))
     );
-
     const textSim = simulateRoundRating(
       player.textRating,
       textRows.map(({ sq, q }) => ({
@@ -626,6 +636,7 @@ export async function completeGameSession(params: {
     let humanRoundCorrect = 0;
     let aiRoundTotal = 0;
     let aiRoundCorrect = 0;
+    const ratingDeltaUpdates = [];
 
     for (let i = 0; i < sessionRows.length; i++) {
       const { sq, q } = sessionRows[i];
@@ -634,31 +645,37 @@ export async function completeGameSession(params: {
 
       if (sq.skipped) {
         skipsCount += 1;
+      } else if (q.correctAnswer === "human") {
+        humanRoundTotal += 1;
+        if (sq.isCorrect) humanRoundCorrect += 1;
       } else {
-        if (q.correctAnswer === "human") {
-          humanRoundTotal += 1;
-          if (sq.isCorrect) humanRoundCorrect += 1;
-        } else {
-          aiRoundTotal += 1;
-          if (sq.isCorrect) aiRoundCorrect += 1;
-        }
+        aiRoundTotal += 1;
+        if (sq.isCorrect) aiRoundCorrect += 1;
       }
 
       if (delta !== 0) {
-        await tx
-          .update(gameSessionQuestions)
-          .set({ ratingDelta: delta })
-          .where(eq(gameSessionQuestions.id, sq.id));
+        ratingDeltaUpdates.push({
+          updateOne: {
+            filter: { id: sq.id },
+            update: { $set: { ratingDelta: delta } },
+          },
+        });
       }
+    }
+    if (ratingDeltaUpdates.length > 0) {
+      await GameSessionQuestionModel.bulkWrite(ratingDeltaUpdates, {
+        session: mongoSession,
+      });
     }
 
     const roundXpEarned = answerXpTotal + AIQ_CONFIG.roundCompletionBonusXp;
     const newRating = clampRating(sim.finalRating);
     const newVisualRating =
-      visualRows.length > 0 ? clampRating(visualSim.finalRating) : player.visualRating;
+      visualRows.length > 0
+        ? clampRating(visualSim.finalRating)
+        : player.visualRating;
     const newTextRating =
       textRows.length > 0 ? clampRating(textSim.finalRating) : player.textRating;
-
     const newTotalRounds = player.totalRounds + 1;
     const newVisualRounds =
       player.visualRounds + (visualRows.length > 0 ? 1 : 0);
@@ -669,69 +686,81 @@ export async function completeGameSession(params: {
     const newVisualCorrect = player.visualCorrect + visualSim.correctCount;
     const newTextQuestions = player.textQuestions + textSim.answeredCount;
     const newTextCorrect = player.textCorrect + textSim.correctCount;
-
     const newHumanTotal = player.humanTotal + humanRoundTotal;
     const newHumanCorrect = player.humanCorrect + humanRoundCorrect;
     const newAiTotal = player.aiTotal + aiRoundTotal;
     const newAiCorrect = player.aiCorrect + aiRoundCorrect;
-
-    const newCurrentStreak = sim.accuracy >= 60 ? player.currentStreak + 1 : 0;
+    const newCurrentStreak =
+      sim.accuracy >= 60 ? player.currentStreak + 1 : 0;
     const newBestStreak = Math.max(player.bestStreak, newCurrentStreak);
     const newBestRating = Math.max(player.bestRating, newRating);
 
-    await tx
-      .update(players)
-      .set({
-        rating: newRating,
-        visualRating: newVisualRating,
-        textRating: newTextRating,
-        bestRating: newBestRating,
-        xp: player.xp + roundXpEarned,
-        totalRounds: newTotalRounds,
-        visualRounds: newVisualRounds,
-        textRounds: newTextRounds,
-        totalQuestions: newTotalQuestions,
-        totalCorrect: newTotalCorrect,
-        visualQuestions: newVisualQuestions,
-        visualCorrect: newVisualCorrect,
-        textQuestions: newTextQuestions,
-        textCorrect: newTextCorrect,
-        humanTotal: newHumanTotal,
-        humanCorrect: newHumanCorrect,
-        aiTotal: newAiTotal,
-        aiCorrect: newAiCorrect,
-        currentStreak: newCurrentStreak,
-        bestStreak: newBestStreak,
-        updatedAt: new Date(),
-      })
-      .where(eq(players.id, player.id));
+    const updatedPlayer = await PlayerModel.findOneAndUpdate(
+      { id: player.id },
+      {
+        $set: {
+          rating: newRating,
+          visualRating: newVisualRating,
+          textRating: newTextRating,
+          bestRating: newBestRating,
+          xp: player.xp + roundXpEarned,
+          totalRounds: newTotalRounds,
+          visualRounds: newVisualRounds,
+          textRounds: newTextRounds,
+          totalQuestions: newTotalQuestions,
+          totalCorrect: newTotalCorrect,
+          visualQuestions: newVisualQuestions,
+          visualCorrect: newVisualCorrect,
+          textQuestions: newTextQuestions,
+          textCorrect: newTextCorrect,
+          humanTotal: newHumanTotal,
+          humanCorrect: newHumanCorrect,
+          aiTotal: newAiTotal,
+          aiCorrect: newAiCorrect,
+          currentStreak: newCurrentStreak,
+          bestStreak: newBestStreak,
+        },
+      },
+      { new: true, session: mongoSession }
+    )
+      .lean()
+      .exec();
+    if (!updatedPlayer) throw new Error("Player disappeared during completion");
 
-    await tx
-      .update(gameSessions)
-      .set({
-        finalRating: newRating,
-        roundAccuracy: sim.accuracy,
-        xpEarned: roundXpEarned,
-      })
-      .where(eq(gameSessions.id, session.id));
+    await GameSessionModel.updateOne(
+      { id: gameSession.id },
+      {
+        $set: {
+          finalRating: newRating,
+          roundAccuracy: sim.accuracy,
+          xpEarned: roundXpEarned,
+        },
+      },
+      { session: mongoSession }
+    ).exec();
 
-    const eligibleRows = await tx
-      .select({ rating: players.rating })
-      .from(players)
-      .where(sql`${players.totalRounds} >= 1`);
-
+    const eligibleRows = await PlayerModel.find({
+      displayAlias: { $not: new RegExp(`^${E2E_TEST_ALIAS_PREFIX}`) },
+      totalRounds: { $gte: 1 },
+    })
+      .select({ _id: 0, rating: 1 })
+      .session(mongoSession)
+      .lean()
+      .exec();
     const percentileResult = computePercentileFromCohort(
       newRating,
-      eligibleRows.map((r) => r.rating)
+      eligibleRows.map((row) => row.rating)
     );
 
-    await ensureAchievementCatalogSeeded(tx);
-    const existingEarned = await tx
-      .select({ achievementId: playerAchievements.achievementId })
-      .from(playerAchievements)
-      .where(eq(playerAchievements.playerId, player.id));
-
-    const alreadyCodes = existingEarned.map((e) => e.achievementId);
+    await ensureAchievementCatalogSeeded(mongoSession);
+    const existingEarned = await PlayerAchievementModel.find({
+      playerId: player.id,
+    })
+      .select({ _id: 0, achievementId: 1 })
+      .session(mongoSession)
+      .lean()
+      .exec();
+    const alreadyCodes = existingEarned.map((earned) => earned.achievementId);
     const newlyUnlocked = evaluateUnlockedAchievements({
       rating: newRating,
       totalRounds: newTotalRounds,
@@ -749,23 +778,31 @@ export async function completeGameSession(params: {
       alreadyEarnedCodes: alreadyCodes,
     });
 
-    for (const ach of newlyUnlocked) {
-      await tx
-        .insert(playerAchievements)
-        .values({
-          id: crypto.randomUUID(),
-          playerId: player.id,
-          achievementId: ach.code,
-        })
-        .onConflictDoNothing();
+    for (const achievement of newlyUnlocked) {
+      await PlayerAchievementModel.updateOne(
+        { playerId: player.id, achievementId: achievement.code },
+        {
+          $setOnInsert: {
+            id: crypto.randomUUID(),
+            playerId: player.id,
+            achievementId: achievement.code,
+            earnedAt: new Date(),
+          },
+        },
+        { upsert: true, session: mongoSession }
+      ).exec();
     }
 
-    const allEarnedCodes = [...alreadyCodes, ...newlyUnlocked.map((a) => a.code)];
+    const allEarnedCodes = [
+      ...alreadyCodes,
+      ...newlyUnlocked.map((achievement) => achievement.code),
+    ];
     const humanRoundAcc =
-      humanRoundTotal > 0 ? Math.round((humanRoundCorrect / humanRoundTotal) * 100) : 0;
+      humanRoundTotal > 0
+        ? Math.round((humanRoundCorrect / humanRoundTotal) * 100)
+        : 0;
     const aiRoundAcc =
       aiRoundTotal > 0 ? Math.round((aiRoundCorrect / aiRoundTotal) * 100) : 0;
-
     const rankDef = getRankForRating(newRating);
     const funLabel = pickPrimaryFunLabel({
       rating: newRating,
@@ -777,9 +814,8 @@ export async function completeGameSession(params: {
     const statement = getResultStatement({
       rating: newRating,
       accuracy: sim.accuracy,
-      mode: session.mode,
+      mode: gameSession.mode,
     });
-
     const roundVisualAccuracy =
       visualSim.answeredCount > 0
         ? visualSim.accuracy
@@ -792,39 +828,44 @@ export async function completeGameSession(params: {
         : newTextQuestions > 0
         ? Math.round((newTextCorrect / newTextQuestions) * 100)
         : 0;
-
     const now = new Date();
-    await tx.insert(shareResults).values({
-      id: crypto.randomUUID(),
-      shareCode,
-      sessionId: session.id,
-      playerId: player.id,
-      playerAlias: player.displayAlias,
-      mode: session.mode,
-      rating: newRating,
-      previousRating: player.rating,
-      accuracy: sim.accuracy,
-      visualAccuracy: roundVisualAccuracy,
-      textAccuracy: roundTextAccuracy,
-      correctCount: sim.correctCount,
-      answeredCount: sim.answeredCount,
-      totalQuestions: sessionRows.length,
-      rank: rankDef.title,
-      percentile: percentileResult.percentile,
-      cohortSize: percentileResult.cohortSize,
-      achievementLabel: funLabel,
-      statement,
-      createdAt: now,
-    });
+
+    await ShareResultModel.create(
+      [
+        {
+          id: crypto.randomUUID(),
+          shareCode,
+          sessionId: gameSession.id,
+          playerId: player.id,
+          playerAlias: player.displayAlias,
+          mode: gameSession.mode,
+          rating: newRating,
+          previousRating: player.rating,
+          accuracy: sim.accuracy,
+          visualAccuracy: roundVisualAccuracy,
+          textAccuracy: roundTextAccuracy,
+          correctCount: sim.correctCount,
+          answeredCount: sim.answeredCount,
+          totalQuestions: sessionRows.length,
+          rank: rankDef.title,
+          percentile: percentileResult.percentile,
+          cohortSize: percentileResult.cohortSize,
+          achievementLabel: funLabel,
+          statement,
+          createdAt: now,
+        },
+      ],
+      { session: mongoSession }
+    );
 
     return {
       status: "ok" as const,
       alreadyCompleted: false,
       data: {
         shareCode,
-        sessionId: session.id,
+        sessionId: gameSession.id,
         playerAlias: player.displayAlias,
-        mode: session.mode,
+        mode: gameSession.mode,
         rating: newRating,
         previousRating: player.rating,
         accuracy: sim.accuracy,
@@ -845,11 +886,11 @@ export async function completeGameSession(params: {
         statement,
         xpEarned: roundXpEarned,
         createdAt: now.toISOString(),
-        newlyUnlockedAchievements: newlyUnlocked.map((a) => ({
-          code: a.code,
-          name: a.name,
-          description: a.description,
-          icon: a.icon,
+        newlyUnlockedAchievements: newlyUnlocked.map((achievement) => ({
+          code: achievement.code,
+          name: achievement.name,
+          description: achievement.description,
+          icon: achievement.icon,
         })),
       },
     };
@@ -857,26 +898,39 @@ export async function completeGameSession(params: {
 }
 
 export async function getPlatformAggregateStats() {
-  const [agg] = await db
-    .select({
-      totalCompletedRounds: sql<number>`count(*)::int`,
-      avgAccuracy: sql<number>`coalesce(round(avg(${gameSessions.roundAccuracy})), 0)::int`,
-      highestAiq: sql<number>`coalesce(max(${gameSessions.finalRating}), 0)::int`,
-    })
-    .from(gameSessions)
-    .where(eq(gameSessions.status, "completed"));
-
-  const [playerAgg] = await db
-    .select({
-      totalPlayers: sql<number>`count(*)::int`,
-    })
-    .from(players)
-    .where(sql`${players.totalRounds} >= 1`);
+  await connectToDatabase();
+  const e2ePlayerIds = await PlayerModel.distinct("id", {
+    displayAlias: { $regex: `^${E2E_TEST_ALIAS_PREFIX}` },
+  }).exec();
+  const [aggregate] = await GameSessionModel.aggregate<{
+    totalCompletedRounds: number;
+    averageAccuracy: number | null;
+    highestAiq: number | null;
+  }>([
+    {
+      $match: {
+        status: "completed",
+        playerId: { $nin: e2ePlayerIds },
+      },
+    },
+    {
+      $group: {
+        _id: null,
+        totalCompletedRounds: { $sum: 1 },
+        averageAccuracy: { $avg: "$roundAccuracy" },
+        highestAiq: { $max: "$finalRating" },
+      },
+    },
+  ]).exec();
+  const eligiblePlayers = await PlayerModel.countDocuments({
+    displayAlias: { $not: new RegExp(`^${E2E_TEST_ALIAS_PREFIX}`) },
+    totalRounds: { $gte: 1 },
+  }).exec();
 
   return {
-    totalCompletedRounds: agg?.totalCompletedRounds ?? 0,
-    averageAccuracy: agg?.avgAccuracy ?? 0,
-    highestAiq: agg?.highestAiq ?? 0,
-    eligiblePlayers: playerAgg?.totalPlayers ?? 0,
+    totalCompletedRounds: aggregate?.totalCompletedRounds ?? 0,
+    averageAccuracy: Math.round(aggregate?.averageAccuracy ?? 0),
+    highestAiq: aggregate?.highestAiq ?? 0,
+    eligiblePlayers,
   };
 }

@@ -1,8 +1,7 @@
 import crypto from "node:crypto";
 import { cookies } from "next/headers";
-import { eq } from "drizzle-orm";
-import { db } from "@/lib/db";
-import { players, type PlayerRow } from "@/drizzle/schema";
+import { connectToDatabase } from "@/lib/db";
+import { PlayerModel, type PlayerRow } from "@/lib/db/models";
 
 export const PLAYER_COOKIE_NAME = "aiq_pid";
 export const PLAYER_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
@@ -110,13 +109,8 @@ export async function getPlayerFromCookies(): Promise<PlayerRow | null> {
   const playerId = verifyPlayerToken(rawToken);
   if (!playerId) return null;
 
-  const [player] = await db
-    .select()
-    .from(players)
-    .where(eq(players.id, playerId))
-    .limit(1);
-
-  return player ?? null;
+  await connectToDatabase();
+  return PlayerModel.findOne({ id: playerId }).lean<PlayerRow>().exec();
 }
 
 export async function ensureAnonymousPlayer(): Promise<{
@@ -138,16 +132,11 @@ export async function ensureAnonymousPlayer(): Promise<{
     process.env.AIQ_E2E_TEST_MODE === "true"
   );
 
-  const [created] = await db
-    .insert(players)
-    .values({
-      id,
-      displayAlias,
-    })
-    .returning();
+  await connectToDatabase();
+  const created = await PlayerModel.create({ id, displayAlias });
 
   return {
-    player: created,
+    player: created.toObject(),
     isNew: true,
     cookieToken: signPlayerToken(created.id),
   };

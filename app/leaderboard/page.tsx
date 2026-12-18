@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { TopNav } from "@/components/layout/top-nav";
 import { Footer } from "@/components/layout/footer";
 import { LeaderboardClient } from "@/components/leaderboard/leaderboard-client";
@@ -11,6 +12,7 @@ export const metadata: Metadata = {
 };
 
 async function LeaderboardContent() {
+  await connection();
   const initialData = await getLeaderboardEntries({
     tab: "top",
     page: 1,

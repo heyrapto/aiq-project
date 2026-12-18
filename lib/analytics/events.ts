@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
-import { db } from "@/lib/db";
-import { analyticsEvents } from "@/drizzle/schema";
+import { connectToDatabase } from "@/lib/db";
+import { AnalyticsEventModel } from "@/lib/db/models";
 import type { AnalyticsEventName } from "@/lib/validation/schemas";
 
 export async function recordAnalyticsEvent(params: {
@@ -10,7 +10,8 @@ export async function recordAnalyticsEvent(params: {
   metadata?: Record<string, unknown>;
 }): Promise<void> {
   try {
-    await db.insert(analyticsEvents).values({
+    await connectToDatabase();
+    await AnalyticsEventModel.create({
       id: crypto.randomUUID(),
       eventName: params.eventName,
       playerId: params.playerId ?? null,
