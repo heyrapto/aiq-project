@@ -22,7 +22,7 @@ async function LeaderboardContent() {
 
 export default function LeaderboardPage() {
   return (
-    <div className="flex min-h-screen flex-col bg-[#72F2A1]">
+    <div className="flex min-h-dvh flex-col bg-[#72F2A1]">
       <TopNav activeRoute="leaderboard" />
       <main className="flex-1">
         <Suspense

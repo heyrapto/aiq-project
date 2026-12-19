@@ -39,8 +39,8 @@ export function HomeClient({ stats }: { stats: PlatformStats }) {
           </h1>
 
           <p className="mx-auto mt-5 max-w-lg text-sm sm:text-lg font-bold leading-relaxed text-[#053D2E]/90">
-            15 random rounds of real photos, everyday writing, and AI fakes. No
-            account. Takes two minutes.
+            Photos and writing made by people or AI. Can you tell the difference?
+            15 questions, no sign-up, about two minutes.
           </p>
 
           {/* Single Unified Play CTA */}
@@ -61,7 +61,7 @@ export function HomeClient({ stats }: { stats: PlatformStats }) {
 
           <div className="mt-8 flex flex-wrap items-center justify-center gap-2 sm:gap-3 text-[11px] sm:text-xs font-extrabold uppercase tracking-wider text-[#053D2E]/85">
             <span className="rounded-full border border-[#053D2E]/30 bg-white/40 px-3 py-1">
-              Images + Writing Mixed
+              Photos + Writing
             </span>
             <span className="rounded-full border border-[#053D2E]/30 bg-white/40 px-3 py-1">
               Starts at 100 AIQ
@@ -119,8 +119,8 @@ export function HomeClient({ stats }: { stats: PlatformStats }) {
                 Real Sources
               </div>
               <p className="mt-1.5 text-sm font-medium text-[#245C4B]">
-                Lock your guess to see exactly who made it—and tap straight through
-                to the original source.
+                Lock in your guess, then see who made it and check the original
+                source.
               </p>
             </div>
             <div className="tactile-card rounded-2xl bg-[#FAF8F1] p-5">
@@ -128,8 +128,7 @@ export function HomeClient({ stats }: { stats: PlatformStats }) {
                 Bragging Rights
               </div>
               <p className="mt-1.5 text-sm font-medium text-[#245C4B]">
-                Walk away with a score card you can save as an image or send to
-                friends to beat.
+                Save your scorecard or send it to a friend. Can they beat your AIQ?
               </p>
             </div>
           </div>
@@ -149,20 +148,21 @@ export function HomeClient({ stats }: { stats: PlatformStats }) {
       {/* BUTTER YELLOW STATEMENT BAND */}
       <section className="border-t-[2.5px] border-[#053D2E] bg-[#FAFF8B] px-4 py-12 sm:px-6 sm:py-18">
         <div className="mx-auto max-w-4xl text-center">
-          <h2 className="font-display-chunky text-2xl leading-[1.08] uppercase text-[#053D2E] sm:text-4xl md:text-5xl">
-            SPOT{" "}
-            <span className="inline-flex translate-y-[-2px] items-center gap-1 rounded-xl border-2 border-[#053D2E] bg-[#FFC9DB] px-2.5 py-0.5 text-xs sm:text-base align-middle shadow-[0_3px_0_#053D2E]">
-              <Zap className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> HUMAN
-            </span>{" "}
-            WORK FASTER THAN{" "}
-            <span className="inline-flex translate-y-[-2px] items-center gap-1 rounded-xl border-2 border-[#053D2E] bg-[#9EEBFF] px-2.5 py-0.5 text-xs sm:text-base align-middle shadow-[0_3px_0_#053D2E]">
-              BOTS
-            </span>{" "}
-            CAN FLOOD THE FEED
+          <h2 className="font-display-chunky text-xl leading-[1.08] uppercase text-[#053D2E] sm:text-4xl md:text-5xl">
+            <span className="block">IT&apos;S GETTING HARDER TO TELL</span>
+            <span className="mt-2 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+              <span className="inline-flex items-center gap-1 rounded-xl border-2 border-[#053D2E] bg-[#FFC9DB] px-2.5 py-1 text-sm align-middle shadow-[0_3px_0_#053D2E] sm:text-base">
+                <Zap className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> HUMAN-MADE
+              </span>
+              <span className="text-sm sm:text-xl">OR</span>
+              <span className="inline-flex items-center rounded-xl border-2 border-[#053D2E] bg-[#9EEBFF] px-2.5 py-1 text-sm align-middle shadow-[0_3px_0_#053D2E] sm:text-base">
+                AI-MADE?
+              </span>
+            </span>
           </h2>
 
           <p className="font-script-note mt-4 text-xl sm:text-3xl text-[#053D2E]">
-            See your score. Save your card. Challenge a friend.
+            Get your score. Challenge a friend. Run it back.
           </p>
 
           {hasLiveStats ? (
@@ -203,7 +203,7 @@ export function HomeClient({ stats }: { stats: PlatformStats }) {
           ) : (
             <div className="mt-7 inline-flex items-center gap-2 rounded-full border-2 border-[#053D2E] bg-[#FAF8F1] px-4 py-2 text-xs font-extrabold uppercase tracking-wide">
               <Sparkles className="h-4 w-4 text-[#053D2E]" />
-              Finish a round to put your score on the board
+              Play a round to get on the board
             </div>
           )}
         </div>

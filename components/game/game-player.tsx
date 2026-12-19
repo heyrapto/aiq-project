@@ -6,12 +6,12 @@ import { motion } from "motion/react";
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
   CheckCircle2,
   ExternalLink,
   FastForward,
   Loader2,
   RotateCcw,
+  Sparkles,
   User,
   XCircle,
 } from "lucide-react";
@@ -378,7 +378,7 @@ export function GamePlayer({
                     onClick={() => handleSubmit("ai")}
                     className="tactile-pill flex items-center justify-center gap-2 rounded-2xl bg-[#9EEBFF] px-4 py-3.5 sm:py-4 text-sm sm:text-base font-extrabold uppercase tracking-wide text-[#053D2E] disabled:opacity-60"
                   >
-                    <Bot className="h-4 w-4 sm:h-5 sm:w-5" />
+                    <Sparkles className="h-4 w-4 sm:h-5 sm:w-5" />
                     AI
                   </button>
                 </div>

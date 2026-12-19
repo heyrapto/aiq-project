@@ -68,7 +68,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${bowlbyOne.variable} ${plusJakarta.variable} ${interReading.variable} ${caveat.variable} ${jetbrainsMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-[#72F2A1] text-[#053D2E] font-sans selection:bg-[#FAFF8B] selection:text-[#053D2E]">
+      <body className="min-h-dvh flex flex-col text-[#053D2E] font-sans selection:bg-[#FAFF8B] selection:text-[#053D2E]">
         {children}
       </body>
     </html>

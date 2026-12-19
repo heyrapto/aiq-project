@@ -25,7 +25,7 @@
 }
 
 body {
-  background-color: var(--aiq-mint);
+  background-color: var(--aiq-cream);
   color: var(--aiq-forest);
   font-family: var(--font-sans), system-ui, sans-serif;
 }

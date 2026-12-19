@@ -34,18 +34,18 @@ export const ACHIEVEMENT_CATALOG: AchievementCatalogItem[] = [
   },
   {
     code: "human_whisperer",
-    name: "Human Whisperer",
+    name: "Human Spotter",
     description: "Reached 85%+ lifetime accuracy spotting human-created content (min 10 human items).",
     icon: "Heart",
-    funLabel: "Human Whisperer",
+    funLabel: "Human Spotter",
     criteria: { humanAccuracyMin: 85, humanTotalMin: 10 },
   },
   {
     code: "machine_hunter",
-    name: "Machine Hunter",
+    name: "AI Spotter",
     description: "Reached 85%+ lifetime accuracy spotting AI-generated content (min 10 AI items).",
     icon: "Radar",
-    funLabel: "Machine Hunter",
+    funLabel: "AI Spotter",
     criteria: { aiAccuracyMin: 85, aiTotalMin: 10 },
   },
   {
@@ -164,8 +164,8 @@ export function pickPrimaryFunLabel(params: {
   if (rating >= 180 || unlockedCodes.includes("the_oracle")) return "Certified Chad";
   if (unlockedCodes.includes("the_chad") || rating >= 165) return "Built Different";
   if (roundAccuracy === 100) return "No Crumbs Left";
-  if (aiRoundAcc >= 85 && aiRoundAcc >= humanRoundAcc) return "Bot Hunter";
-  if (humanRoundAcc >= 85 && humanRoundAcc > aiRoundAcc) return "Human Whisperer";
+  if (aiRoundAcc >= 85 && aiRoundAcc >= humanRoundAcc) return "AI Spotter";
+  if (humanRoundAcc >= 85 && humanRoundAcc > aiRoundAcc) return "Human Spotter";
   if (rating >= 135) return "Main Character";
   if (rating >= 115) return "Valid";
   if (rating >= 90) return "Lowkey Cooking";

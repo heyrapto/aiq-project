@@ -14,7 +14,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 180,
     maxRating: 200,
     title: "Certified Chad",
-    tagline: "Aura unmatched. Nothing synthetic gets past you.",
+    tagline: "AI has no chance. Your eye is sharp.",
     tier: "apex",
     cardTheme: "obsidian",
   },
@@ -22,7 +22,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 165,
     maxRating: 179,
     title: "Built Different",
-    tagline: "You clock AI tells before the prompt even finishes.",
+    tagline: "You spot AI-made content fast.",
     tier: "high",
     cardTheme: "cobalt",
   },
@@ -30,7 +30,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 150,
     maxRating: 164,
     title: "Locked In",
-    tagline: "Zero hesitation. The bots aren't fooling you.",
+    tagline: "Zero hesitation. AI isn't fooling you.",
     tier: "high",
     cardTheme: "cobalt",
   },
@@ -38,7 +38,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 135,
     maxRating: 149,
     title: "Main Character",
-    tagline: "Strong instincts—you actually spot the subtle tells.",
+    tagline: "Great instincts. You catch the little details.",
     tier: "good",
     cardTheme: "mint",
   },
@@ -46,7 +46,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 120,
     maxRating: 134,
     title: "Valid",
-    tagline: "Sharper than most people scrolling the feed.",
+    tagline: "You spot more than most players.",
     tier: "good",
     cardTheme: "mint",
   },
@@ -54,7 +54,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 105,
     maxRating: 119,
     title: "Lowkey Cooking",
-    tagline: "Getting warmer—only a couple sneaky fakes slipped by.",
+    tagline: "Almost there—just a few AI fakes got past you.",
     tier: "mid",
     cardTheme: "mint",
   },
@@ -62,7 +62,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 90,
     maxRating: 104,
     title: "50/50 Vibes",
-    tagline: "Right on the coin-flip line. Run it back.",
+    tagline: "A true coin flip. Want another round?",
     tier: "mid",
     cardTheme: "mint",
   },
@@ -70,7 +70,7 @@ export const AIQ_RANKS: RankDefinition[] = [
     minRating: 50,
     maxRating: 89,
     title: "Fooled by AI",
-    tagline: "The bots got you this time. Ready for a rematch?",
+    tagline: "AI got you this round. Ready for another?",
     tier: "low",
     cardTheme: "obsidian",
   },
@@ -153,7 +153,7 @@ export function getResultStatement(params: {
   if (rating >= 130) {
     return mode === "visual"
       ? "Still trusting my own eyes."
-      : "Bots have a tell. I spotted most of them.";
+      : "AI leaves clues. I caught most of them.";
   }
   if (rating >= 105) {
     return "Human intuition still has a chance.";

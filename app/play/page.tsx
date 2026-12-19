@@ -36,7 +36,7 @@ export default function PlayPage({
   searchParams: Promise<{ challenge?: string }>;
 }) {
   return (
-    <div className="min-h-screen bg-[#72F2A1]">
+    <div className="min-h-dvh bg-[#72F2A1]">
       <main>
         <Suspense
           fallback={

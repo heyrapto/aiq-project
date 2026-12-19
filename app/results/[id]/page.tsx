@@ -84,7 +84,7 @@ export default function ResultPage({
   params: Promise<{ id: string }>;
 }) {
   return (
-    <div className="flex min-h-screen flex-col bg-[#72F2A1]">
+    <div className="flex min-h-dvh flex-col bg-[#72F2A1]">
       <TopNav activeRoute="results" />
       <main className="flex-1">
         <Suspense
