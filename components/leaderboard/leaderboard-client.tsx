@@ -8,6 +8,7 @@ import type {
   LeaderboardTab,
 } from "@/features/leaderboard/services/leaderboard-service";
 import { getScoreTierStyles } from "@/features/aiq/ranking";
+import { AiqMascot } from "@/components/layout/aiq-mascot";
 
 interface LeaderboardPayload {
   tab: LeaderboardTab;
@@ -16,6 +17,30 @@ interface LeaderboardPayload {
   totalCount: number;
   totalPages: number;
   entries: LeaderboardEntryDTO[];
+}
+
+const AVATAR_VARIANTS = ["forest", "pink", "blue", "coral"] as const;
+
+function getAvatarVariant(alias: string) {
+  let hash = 0;
+  for (let index = 0; index < alias.length; index += 1) {
+    hash = (hash * 31 + alias.charCodeAt(index)) >>> 0;
+  }
+  return AVATAR_VARIANTS[hash % AVATAR_VARIANTS.length];
+}
+
+function LeaderboardAvatar({ alias }: { alias: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 border-[#053D2E] bg-white"
+    >
+      <AiqMascot
+        className="h-6 w-6"
+        variant={getAvatarVariant(alias)}
+      />
+    </span>
+  );
 }
 
 export function LeaderboardClient({
@@ -163,6 +188,7 @@ export function LeaderboardClient({
                       <span className="font-display-chunky flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 border-[#053D2E] bg-white text-sm tabular-nums-strict">
                         {entry.position}
                       </span>
+                      <LeaderboardAvatar alias={entry.alias} />
                       <div className="min-w-0">
                         <div className="truncate font-extrabold text-sm text-[#053D2E]">
                           {entry.alias}
@@ -240,8 +266,11 @@ export function LeaderboardClient({
                         <td className="px-4 py-3.5 font-display-chunky text-base tabular-nums-strict text-[#053D2E]">
                           {entry.position}
                         </td>
-                        <td className="px-4 py-3.5 font-extrabold text-[#053D2E]">
-                          {entry.alias}
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5 font-extrabold text-[#053D2E]">
+                            <LeaderboardAvatar alias={entry.alias} />
+                            <span>{entry.alias}</span>
+                          </div>
                         </td>
                         <td className="px-4 py-3.5">
                           <span
