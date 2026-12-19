@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion } from "motion/react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -328,15 +328,13 @@ export function GamePlayer({
         )}
 
         {/* Single Focused Question Card */}
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={currentQuestion.id}
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.16 }}
-            className="tactile-card rounded-3xl bg-[#FAF8F1] p-4 sm:p-7"
-          >
+        <motion.div
+          key={currentQuestion.id}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.16 }}
+          className="tactile-card rounded-3xl bg-[#FAF8F1] p-4 sm:p-7"
+        >
             {/* Subtle category label */}
             <div className="mb-3 flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-[#245C4B]">
               <span>{currentQuestion.category}</span>
@@ -485,8 +483,7 @@ export function GamePlayer({
                 </div>
               </motion.div>
             )}
-          </motion.div>
-        </AnimatePresence>
+        </motion.div>
       </div>
 
       {completedResult && modalOpen && (

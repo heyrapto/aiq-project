@@ -76,7 +76,7 @@ export async function POST(request: Request) {
     );
   }
 
-  await recordAnalyticsEvent({
+  void recordAnalyticsEvent({
     eventName: parsed.data.skip ? "answer_skipped" : "answer_submitted",
     playerId: player.id,
     sessionId: parsed.data.sessionId,

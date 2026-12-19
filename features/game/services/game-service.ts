@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import type { ClientSession } from "mongoose";
 import { connectToDatabase, withMongoTransaction } from "@/lib/db";
 import {
   AchievementModel,
@@ -385,103 +384,105 @@ export async function submitQuestionAnswer(params: {
     responseTimeMs,
   } = params;
 
-  return withMongoTransaction(async (mongoSession) => {
-    const gameSession = await GameSessionModel.findOne({ id: sessionId })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    if (!gameSession) return { status: "not_found" as const };
-    if (gameSession.playerId !== playerId) {
-      return { status: "forbidden" as const };
-    }
-    if (gameSession.status !== "active") {
-      return { status: "session_closed" as const };
-    }
+  await connectToDatabase();
 
-    const sessionQuestion = await GameSessionQuestionModel.findOne({
-      sessionId,
-      questionId,
-    })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    if (!sessionQuestion) {
-      return { status: "question_not_in_session" as const };
-    }
-    if (sessionQuestion.answeredAt !== null) {
-      return { status: "already_answered" as const };
-    }
+  const [gameSession, sessionQuestion, question] = await Promise.all([
+    GameSessionModel.findOne({ id: sessionId }).lean().exec(),
+    GameSessionQuestionModel.findOne({ sessionId, questionId }).lean().exec(),
+    QuestionModel.findOne({ id: questionId }).lean().exec(),
+  ]);
 
-    const question = await QuestionModel.findOne({ id: questionId })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    if (!question) {
-      throw new Error(`Question ${questionId} is missing from the catalog`);
-    }
+  if (!gameSession) return { status: "not_found" as const };
+  if (gameSession.playerId !== playerId) {
+    return { status: "forbidden" as const };
+  }
+  if (gameSession.status !== "active") {
+    return { status: "session_closed" as const };
+  }
+  if (!sessionQuestion) {
+    return { status: "question_not_in_session" as const };
+  }
+  if (sessionQuestion.answeredAt !== null) {
+    return { status: "already_answered" as const };
+  }
+  if (!question) {
+    throw new Error(`Question ${questionId} is missing from the catalog`);
+  }
 
-    const isSkipped = Boolean(skip);
-    const isCorrect = isSkipped ? null : answer === question.correctAnswer;
-    const pointsEarned = calculateAnswerXp({
-      isCorrect: Boolean(isCorrect),
-      questionDifficulty: question.difficulty,
-      skipped: isSkipped,
-    });
-
-    const updated = await GameSessionQuestionModel.findOneAndUpdate(
-      { id: sessionQuestion.id, answeredAt: null },
-      {
-        $set: {
-          selectedAnswer: isSkipped ? null : answer ?? null,
-          isCorrect,
-          skipped: isSkipped,
-          xpAwarded: pointsEarned,
-          responseTimeMs: responseTimeMs ?? null,
-          answeredAt: new Date(),
-        },
-      },
-      { new: true, session: mongoSession }
-    )
-      .lean()
-      .exec();
-    if (!updated) return { status: "already_answered" as const };
-
-    const { sourceLabel, sourceUrl } = formatQuestionSource(question);
-    return {
-      status: "ok" as const,
-      data: {
-        correct: Boolean(isCorrect),
-        skipped: isSkipped,
-        correctAnswer: question.correctAnswer,
-        explanation: question.explanation,
-        source: sourceLabel,
-        sourceUrl,
-        provenance: question.provenance,
-        pointsEarned,
-      },
-    };
+  const isSkipped = Boolean(skip);
+  const isCorrect = isSkipped ? null : answer === question.correctAnswer;
+  const pointsEarned = calculateAnswerXp({
+    isCorrect: Boolean(isCorrect),
+    questionDifficulty: question.difficulty,
+    skipped: isSkipped,
   });
+
+  // Single-document conditional update guarantees atomic duplicate-answer protection
+  const updated = await GameSessionQuestionModel.findOneAndUpdate(
+    { id: sessionQuestion.id, answeredAt: null },
+    {
+      $set: {
+        selectedAnswer: isSkipped ? null : answer ?? null,
+        isCorrect,
+        skipped: isSkipped,
+        xpAwarded: pointsEarned,
+        responseTimeMs: responseTimeMs ?? null,
+        answeredAt: new Date(),
+      },
+    },
+    { new: true }
+  )
+    .lean()
+    .exec();
+  if (!updated) return { status: "already_answered" as const };
+
+  const { sourceLabel, sourceUrl } = formatQuestionSource(question);
+  return {
+    status: "ok" as const,
+    data: {
+      correct: Boolean(isCorrect),
+      skipped: isSkipped,
+      correctAnswer: question.correctAnswer,
+      explanation: question.explanation,
+      source: sourceLabel,
+      sourceUrl,
+      provenance: question.provenance,
+      pointsEarned,
+    },
+  };
 }
 
-async function ensureAchievementCatalogSeeded(
-  mongoSession: ClientSession
-) {
-  for (const item of ACHIEVEMENT_CATALOG) {
-    await AchievementModel.updateOne(
-      { code: item.code },
-      {
-        $setOnInsert: {
-          id: item.code,
-          code: item.code,
-          name: item.name,
-          description: item.description,
-          icon: item.icon,
-          criteria: item.criteria,
-        },
-      },
-      { upsert: true, session: mongoSession }
-    ).exec();
+let achievementsSeededInProcess = false;
+
+async function ensureAchievementCatalogSeeded(): Promise<void> {
+  if (achievementsSeededInProcess) return;
+  const existingCount = await AchievementModel.countDocuments({
+    code: { $in: ACHIEVEMENT_CATALOG.map((item) => item.code) },
+  }).exec();
+  if (existingCount >= ACHIEVEMENT_CATALOG.length) {
+    achievementsSeededInProcess = true;
+    return;
   }
+
+  await Promise.all(
+    ACHIEVEMENT_CATALOG.map((item) =>
+      AchievementModel.updateOne(
+        { code: item.code },
+        {
+          $setOnInsert: {
+            id: item.code,
+            code: item.code,
+            name: item.name,
+            description: item.description,
+            icon: item.icon,
+            criteria: item.criteria,
+          },
+        },
+        { upsert: true }
+      ).exec()
+    )
+  );
+  achievementsSeededInProcess = true;
 }
 
 export async function completeGameSession(params: {
@@ -489,106 +490,269 @@ export async function completeGameSession(params: {
   playerId: string;
 }) {
   const { sessionId, playerId } = params;
+  await connectToDatabase();
 
-  return withMongoTransaction(async (mongoSession) => {
-    const gameSession = await GameSessionModel.findOne({ id: sessionId })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    if (!gameSession) return { status: "not_found" as const };
-    if (gameSession.playerId !== playerId) {
-      return { status: "forbidden" as const };
-    }
+  const gameSession = await GameSessionModel.findOne({ id: sessionId })
+    .lean()
+    .exec();
+  if (!gameSession) return { status: "not_found" as const };
+  if (gameSession.playerId !== playerId) {
+    return { status: "forbidden" as const };
+  }
 
-    if (gameSession.status === "completed" && gameSession.shareCode) {
-      const existingShare = await ShareResultModel.findOne({
-        sessionId: gameSession.id,
-      })
-        .session(mongoSession)
-        .lean()
-        .exec();
-      if (existingShare) {
-        const existingRank = getRankForRating(existingShare.rating);
-        const fallback = computePercentileFromCohort(existingShare.rating, []);
-        const topPercent =
-          existingShare.percentile !== null
-            ? Math.max(1, 100 - existingShare.percentile)
-            : fallback.topPercent;
-        return {
-          status: "ok" as const,
-          alreadyCompleted: true,
-          data: {
-            shareCode: existingShare.shareCode,
-            sessionId: existingShare.sessionId,
-            playerAlias: existingShare.playerAlias,
-            mode: existingShare.mode,
-            rating: existingShare.rating,
-            previousRating: existingShare.previousRating,
-            accuracy: existingShare.accuracy,
-            visualAccuracy: existingShare.visualAccuracy,
-            textAccuracy: existingShare.textAccuracy,
-            correctCount: existingShare.correctCount,
-            answeredCount: existingShare.answeredCount,
-            totalQuestions: existingShare.totalQuestions,
-            rank: existingShare.rank,
-            rankTagline: existingRank.tagline,
-            cardTheme: existingRank.cardTheme,
-            percentile: existingShare.percentile,
-            topPercent,
-            cohortSize: existingShare.cohortSize,
-            percentileLabel:
-              existingShare.percentile !== null
-                ? existingShare.cohortSize >= 20
-                  ? `Top ${topPercent}% of ${existingShare.cohortSize} players`
-                  : `Top ${topPercent}%`
-                : `Top ${fallback.topPercent}%`,
-            achievementLabel: existingShare.achievementLabel,
-            achievement: existingShare.achievementLabel,
-            statement: existingShare.statement,
-            xpEarned: gameSession.xpEarned,
-            createdAt: existingShare.createdAt.toISOString(),
-            newlyUnlockedAchievements: [],
-          },
-        };
-      }
-    }
-
-    const sessionQuestionRows = await GameSessionQuestionModel.find({
+  if (gameSession.status === "completed" && gameSession.shareCode) {
+    const existingShare = await ShareResultModel.findOne({
       sessionId: gameSession.id,
     })
-      .sort({ position: 1 })
-      .session(mongoSession)
       .lean()
       .exec();
-    const questionIds = sessionQuestionRows.map((row) => row.questionId);
-    const questionRows = await QuestionModel.find({ id: { $in: questionIds } })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    const questionsById = new Map(
-      questionRows.map((question) => [question.id, question])
-    );
-    const sessionRows = sessionQuestionRows.map((sq) => {
-      const question = questionsById.get(sq.questionId);
-      if (!question) {
-        throw new Error(`Question ${sq.questionId} is missing from the catalog`);
-      }
-      return { sq, q: question };
-    });
+    if (existingShare) {
+      const existingRank = getRankForRating(existingShare.rating);
+      const fallback = computePercentileFromCohort(existingShare.rating, []);
+      const topPercent =
+        existingShare.percentile !== null
+          ? Math.max(1, 100 - existingShare.percentile)
+          : fallback.topPercent;
+      return {
+        status: "ok" as const,
+        alreadyCompleted: true,
+        data: {
+          shareCode: existingShare.shareCode,
+          sessionId: existingShare.sessionId,
+          playerAlias: existingShare.playerAlias,
+          mode: existingShare.mode,
+          rating: existingShare.rating,
+          previousRating: existingShare.previousRating,
+          accuracy: existingShare.accuracy,
+          visualAccuracy: existingShare.visualAccuracy,
+          textAccuracy: existingShare.textAccuracy,
+          correctCount: existingShare.correctCount,
+          answeredCount: existingShare.answeredCount,
+          totalQuestions: existingShare.totalQuestions,
+          rank: existingShare.rank,
+          rankTagline: existingRank.tagline,
+          cardTheme: existingRank.cardTheme,
+          percentile: existingShare.percentile,
+          topPercent,
+          cohortSize: existingShare.cohortSize,
+          percentileLabel:
+            existingShare.percentile !== null
+              ? existingShare.cohortSize >= 20
+                ? `Top ${topPercent}% of ${existingShare.cohortSize} players`
+                : `Top ${topPercent}%`
+              : `Top ${fallback.topPercent}%`,
+          achievementLabel: existingShare.achievementLabel,
+          achievement: existingShare.achievementLabel,
+          statement: existingShare.statement,
+          xpEarned: gameSession.xpEarned,
+          createdAt: existingShare.createdAt.toISOString(),
+          newlyUnlockedAchievements: [],
+        },
+      };
+    }
+  }
 
-    const unanswered = sessionRows.filter((row) => row.sq.answeredAt === null);
-    if (unanswered.length > 0) {
-      return { status: "incomplete" as const, remaining: unanswered.length };
+  const [sessionQuestionRows, player, eligibleRows, existingEarned] =
+    await Promise.all([
+      GameSessionQuestionModel.find({ sessionId: gameSession.id })
+        .sort({ position: 1 })
+        .lean()
+        .exec(),
+      PlayerModel.findOne({ id: playerId }).lean().exec(),
+      PlayerModel.find({
+        displayAlias: { $not: new RegExp(`^${E2E_TEST_ALIAS_PREFIX}`) },
+        totalRounds: { $gte: 1 },
+      })
+        .select({ _id: 0, rating: 1 })
+        .lean()
+        .exec(),
+      PlayerAchievementModel.find({ playerId })
+        .select({ _id: 0, achievementId: 1 })
+        .lean()
+        .exec(),
+      ensureAchievementCatalogSeeded(),
+    ]);
+
+  if (!player) throw new Error("Player missing during completion");
+
+  const questionIds = sessionQuestionRows.map((row) => row.questionId);
+  const questionRows = await QuestionModel.find({ id: { $in: questionIds } })
+    .lean()
+    .exec();
+  const questionsById = new Map(
+    questionRows.map((question) => [question.id, question])
+  );
+  const sessionRows = sessionQuestionRows.map((sq) => {
+    const question = questionsById.get(sq.questionId);
+    if (!question) {
+      throw new Error(`Question ${sq.questionId} is missing from the catalog`);
+    }
+    return { sq, q: question };
+  });
+
+  const unanswered = sessionRows.filter((row) => row.sq.answeredAt === null);
+  if (unanswered.length > 0) {
+    return { status: "incomplete" as const, remaining: unanswered.length };
+  }
+
+  const sim = simulateRoundRating(
+    player.rating,
+    sessionRows.map(({ sq, q }) => ({
+      difficulty: q.difficulty,
+      isCorrect: sq.isCorrect,
+      skipped: sq.skipped,
+    }))
+  );
+  const visualRows = sessionRows.filter(({ q }) => q.mode === "visual");
+  const textRows = sessionRows.filter(({ q }) => q.mode === "text");
+  const visualSim = simulateRoundRating(
+    player.visualRating,
+    visualRows.map(({ sq, q }) => ({
+      difficulty: q.difficulty,
+      isCorrect: sq.isCorrect,
+      skipped: sq.skipped,
+    }))
+  );
+  const textSim = simulateRoundRating(
+    player.textRating,
+    textRows.map(({ sq, q }) => ({
+      difficulty: q.difficulty,
+      isCorrect: sq.isCorrect,
+      skipped: sq.skipped,
+    }))
+  );
+
+  let answerXpTotal = 0;
+  let skipsCount = 0;
+  let humanRoundTotal = 0;
+  let humanRoundCorrect = 0;
+  let aiRoundTotal = 0;
+  let aiRoundCorrect = 0;
+  const ratingDeltaUpdates: Array<{
+    updateOne: { filter: { id: string }; update: { $set: { ratingDelta: number } } };
+  }> = [];
+
+  for (let i = 0; i < sessionRows.length; i++) {
+    const { sq, q } = sessionRows[i];
+    const delta = sim.perQuestionDeltas[i] ?? 0;
+    answerXpTotal += sq.xpAwarded;
+
+    if (sq.skipped) {
+      skipsCount += 1;
+    } else if (q.correctAnswer === "human") {
+      humanRoundTotal += 1;
+      if (sq.isCorrect) humanRoundCorrect += 1;
+    } else {
+      aiRoundTotal += 1;
+      if (sq.isCorrect) aiRoundCorrect += 1;
     }
 
-    const shareCode = generateShareCode(6);
+    if (delta !== 0) {
+      ratingDeltaUpdates.push({
+        updateOne: {
+          filter: { id: sq.id },
+          update: { $set: { ratingDelta: delta } },
+        },
+      });
+    }
+  }
+
+  const roundXpEarned = answerXpTotal + AIQ_CONFIG.roundCompletionBonusXp;
+  const newRating = clampRating(sim.finalRating);
+  const newVisualRating =
+    visualRows.length > 0
+      ? clampRating(visualSim.finalRating)
+      : player.visualRating;
+  const newTextRating =
+    textRows.length > 0 ? clampRating(textSim.finalRating) : player.textRating;
+  const newTotalRounds = player.totalRounds + 1;
+  const newVisualRounds = player.visualRounds + (visualRows.length > 0 ? 1 : 0);
+  const newTextRounds = player.textRounds + (textRows.length > 0 ? 1 : 0);
+  const newTotalQuestions = player.totalQuestions + sim.answeredCount;
+  const newTotalCorrect = player.totalCorrect + sim.correctCount;
+  const newVisualQuestions = player.visualQuestions + visualSim.answeredCount;
+  const newVisualCorrect = player.visualCorrect + visualSim.correctCount;
+  const newTextQuestions = player.textQuestions + textSim.answeredCount;
+  const newTextCorrect = player.textCorrect + textSim.correctCount;
+  const newHumanTotal = player.humanTotal + humanRoundTotal;
+  const newHumanCorrect = player.humanCorrect + humanRoundCorrect;
+  const newAiTotal = player.aiTotal + aiRoundTotal;
+  const newAiCorrect = player.aiCorrect + aiRoundCorrect;
+  const newCurrentStreak = sim.accuracy >= 60 ? player.currentStreak + 1 : 0;
+  const newBestStreak = Math.max(player.bestStreak, newCurrentStreak);
+  const newBestRating = Math.max(player.bestRating, newRating);
+
+  const percentileResult = computePercentileFromCohort(
+    newRating,
+    eligibleRows.map((row) => row.rating)
+  );
+  const alreadyCodes = existingEarned.map((earned) => earned.achievementId);
+  const newlyUnlocked = evaluateUnlockedAchievements({
+    rating: newRating,
+    totalRounds: newTotalRounds,
+    visualRounds: newVisualRounds,
+    textRounds: newTextRounds,
+    humanTotal: newHumanTotal,
+    humanCorrect: newHumanCorrect,
+    aiTotal: newAiTotal,
+    aiCorrect: newAiCorrect,
+    roundAccuracy: sim.accuracy,
+    roundSkips: skipsCount,
+    roundAnswered: sim.answeredCount,
+    roundTotalQuestions: sessionRows.length,
+    roundRatingDelta: newRating - player.rating,
+    alreadyEarnedCodes: alreadyCodes,
+  });
+
+  const allEarnedCodes = [
+    ...alreadyCodes,
+    ...newlyUnlocked.map((achievement) => achievement.code),
+  ];
+  const humanRoundAcc =
+    humanRoundTotal > 0
+      ? Math.round((humanRoundCorrect / humanRoundTotal) * 100)
+      : 0;
+  const aiRoundAcc =
+    aiRoundTotal > 0 ? Math.round((aiRoundCorrect / aiRoundTotal) * 100) : 0;
+  const rankDef = getRankForRating(newRating);
+  const funLabel = pickPrimaryFunLabel({
+    rating: newRating,
+    roundAccuracy: sim.accuracy,
+    humanRoundAcc,
+    aiRoundAcc,
+    unlockedCodes: allEarnedCodes,
+  });
+  const statement = getResultStatement({
+    rating: newRating,
+    accuracy: sim.accuracy,
+    mode: gameSession.mode,
+  });
+  const roundVisualAccuracy =
+    visualSim.answeredCount > 0
+      ? visualSim.accuracy
+      : newVisualQuestions > 0
+      ? Math.round((newVisualCorrect / newVisualQuestions) * 100)
+      : 0;
+  const roundTextAccuracy =
+    textSim.answeredCount > 0
+      ? textSim.accuracy
+      : newTextQuestions > 0
+      ? Math.round((newTextCorrect / newTextQuestions) * 100)
+      : 0;
+  const shareCode = generateShareCode(6);
+  const now = new Date();
+
+  return withMongoTransaction(async (mongoSession) => {
     const lockedSession = await GameSessionModel.findOneAndUpdate(
       { id: gameSession.id, status: "active" },
       {
         $set: {
           status: "completed",
-          completedAt: new Date(),
+          completedAt: now,
           shareCode,
+          finalRating: newRating,
+          roundAccuracy: sim.accuracy,
+          xpEarned: roundXpEarned,
         },
       },
       { new: true, session: mongoSession }
@@ -597,105 +761,13 @@ export async function completeGameSession(params: {
       .exec();
     if (!lockedSession) return { status: "session_closed" as const };
 
-    const player = await PlayerModel.findOne({ id: playerId })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    if (!player) throw new Error("Player missing during completion");
-
-    const sim = simulateRoundRating(
-      player.rating,
-      sessionRows.map(({ sq, q }) => ({
-        difficulty: q.difficulty,
-        isCorrect: sq.isCorrect,
-        skipped: sq.skipped,
-      }))
-    );
-    const visualRows = sessionRows.filter(({ q }) => q.mode === "visual");
-    const textRows = sessionRows.filter(({ q }) => q.mode === "text");
-    const visualSim = simulateRoundRating(
-      player.visualRating,
-      visualRows.map(({ sq, q }) => ({
-        difficulty: q.difficulty,
-        isCorrect: sq.isCorrect,
-        skipped: sq.skipped,
-      }))
-    );
-    const textSim = simulateRoundRating(
-      player.textRating,
-      textRows.map(({ sq, q }) => ({
-        difficulty: q.difficulty,
-        isCorrect: sq.isCorrect,
-        skipped: sq.skipped,
-      }))
-    );
-
-    let answerXpTotal = 0;
-    let skipsCount = 0;
-    let humanRoundTotal = 0;
-    let humanRoundCorrect = 0;
-    let aiRoundTotal = 0;
-    let aiRoundCorrect = 0;
-    const ratingDeltaUpdates = [];
-
-    for (let i = 0; i < sessionRows.length; i++) {
-      const { sq, q } = sessionRows[i];
-      const delta = sim.perQuestionDeltas[i] ?? 0;
-      answerXpTotal += sq.xpAwarded;
-
-      if (sq.skipped) {
-        skipsCount += 1;
-      } else if (q.correctAnswer === "human") {
-        humanRoundTotal += 1;
-        if (sq.isCorrect) humanRoundCorrect += 1;
-      } else {
-        aiRoundTotal += 1;
-        if (sq.isCorrect) aiRoundCorrect += 1;
-      }
-
-      if (delta !== 0) {
-        ratingDeltaUpdates.push({
-          updateOne: {
-            filter: { id: sq.id },
-            update: { $set: { ratingDelta: delta } },
-          },
-        });
-      }
-    }
     if (ratingDeltaUpdates.length > 0) {
       await GameSessionQuestionModel.bulkWrite(ratingDeltaUpdates, {
         session: mongoSession,
       });
     }
 
-    const roundXpEarned = answerXpTotal + AIQ_CONFIG.roundCompletionBonusXp;
-    const newRating = clampRating(sim.finalRating);
-    const newVisualRating =
-      visualRows.length > 0
-        ? clampRating(visualSim.finalRating)
-        : player.visualRating;
-    const newTextRating =
-      textRows.length > 0 ? clampRating(textSim.finalRating) : player.textRating;
-    const newTotalRounds = player.totalRounds + 1;
-    const newVisualRounds =
-      player.visualRounds + (visualRows.length > 0 ? 1 : 0);
-    const newTextRounds = player.textRounds + (textRows.length > 0 ? 1 : 0);
-    const newTotalQuestions = player.totalQuestions + sim.answeredCount;
-    const newTotalCorrect = player.totalCorrect + sim.correctCount;
-    const newVisualQuestions = player.visualQuestions + visualSim.answeredCount;
-    const newVisualCorrect = player.visualCorrect + visualSim.correctCount;
-    const newTextQuestions = player.textQuestions + textSim.answeredCount;
-    const newTextCorrect = player.textCorrect + textSim.correctCount;
-    const newHumanTotal = player.humanTotal + humanRoundTotal;
-    const newHumanCorrect = player.humanCorrect + humanRoundCorrect;
-    const newAiTotal = player.aiTotal + aiRoundTotal;
-    const newAiCorrect = player.aiCorrect + aiRoundCorrect;
-    const newCurrentStreak =
-      sim.accuracy >= 60 ? player.currentStreak + 1 : 0;
-    const newBestStreak = Math.max(player.bestStreak, newCurrentStreak);
-    const newBestRating = Math.max(player.bestRating, newRating);
-
-    const updatedPlayer = await PlayerModel.findOneAndUpdate(
+    await PlayerModel.updateOne(
       { id: player.id },
       {
         $set: {
@@ -721,114 +793,28 @@ export async function completeGameSession(params: {
           bestStreak: newBestStreak,
         },
       },
-      { new: true, session: mongoSession }
-    )
-      .lean()
-      .exec();
-    if (!updatedPlayer) throw new Error("Player disappeared during completion");
-
-    await GameSessionModel.updateOne(
-      { id: gameSession.id },
-      {
-        $set: {
-          finalRating: newRating,
-          roundAccuracy: sim.accuracy,
-          xpEarned: roundXpEarned,
-        },
-      },
       { session: mongoSession }
     ).exec();
 
-    const eligibleRows = await PlayerModel.find({
-      displayAlias: { $not: new RegExp(`^${E2E_TEST_ALIAS_PREFIX}`) },
-      totalRounds: { $gte: 1 },
-    })
-      .select({ _id: 0, rating: 1 })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    const percentileResult = computePercentileFromCohort(
-      newRating,
-      eligibleRows.map((row) => row.rating)
-    );
-
-    await ensureAchievementCatalogSeeded(mongoSession);
-    const existingEarned = await PlayerAchievementModel.find({
-      playerId: player.id,
-    })
-      .select({ _id: 0, achievementId: 1 })
-      .session(mongoSession)
-      .lean()
-      .exec();
-    const alreadyCodes = existingEarned.map((earned) => earned.achievementId);
-    const newlyUnlocked = evaluateUnlockedAchievements({
-      rating: newRating,
-      totalRounds: newTotalRounds,
-      visualRounds: newVisualRounds,
-      textRounds: newTextRounds,
-      humanTotal: newHumanTotal,
-      humanCorrect: newHumanCorrect,
-      aiTotal: newAiTotal,
-      aiCorrect: newAiCorrect,
-      roundAccuracy: sim.accuracy,
-      roundSkips: skipsCount,
-      roundAnswered: sim.answeredCount,
-      roundTotalQuestions: sessionRows.length,
-      roundRatingDelta: newRating - player.rating,
-      alreadyEarnedCodes: alreadyCodes,
-    });
-
-    for (const achievement of newlyUnlocked) {
-      await PlayerAchievementModel.updateOne(
-        { playerId: player.id, achievementId: achievement.code },
-        {
-          $setOnInsert: {
-            id: crypto.randomUUID(),
-            playerId: player.id,
-            achievementId: achievement.code,
-            earnedAt: new Date(),
+    if (newlyUnlocked.length > 0) {
+      await PlayerAchievementModel.bulkWrite(
+        newlyUnlocked.map((achievement) => ({
+          updateOne: {
+            filter: { playerId: player.id, achievementId: achievement.code },
+            update: {
+              $setOnInsert: {
+                id: crypto.randomUUID(),
+                playerId: player.id,
+                achievementId: achievement.code,
+                earnedAt: now,
+              },
+            },
+            upsert: true,
           },
-        },
-        { upsert: true, session: mongoSession }
-      ).exec();
+        })),
+        { session: mongoSession }
+      );
     }
-
-    const allEarnedCodes = [
-      ...alreadyCodes,
-      ...newlyUnlocked.map((achievement) => achievement.code),
-    ];
-    const humanRoundAcc =
-      humanRoundTotal > 0
-        ? Math.round((humanRoundCorrect / humanRoundTotal) * 100)
-        : 0;
-    const aiRoundAcc =
-      aiRoundTotal > 0 ? Math.round((aiRoundCorrect / aiRoundTotal) * 100) : 0;
-    const rankDef = getRankForRating(newRating);
-    const funLabel = pickPrimaryFunLabel({
-      rating: newRating,
-      roundAccuracy: sim.accuracy,
-      humanRoundAcc,
-      aiRoundAcc,
-      unlockedCodes: allEarnedCodes,
-    });
-    const statement = getResultStatement({
-      rating: newRating,
-      accuracy: sim.accuracy,
-      mode: gameSession.mode,
-    });
-    const roundVisualAccuracy =
-      visualSim.answeredCount > 0
-        ? visualSim.accuracy
-        : newVisualQuestions > 0
-        ? Math.round((newVisualCorrect / newVisualQuestions) * 100)
-        : 0;
-    const roundTextAccuracy =
-      textSim.answeredCount > 0
-        ? textSim.accuracy
-        : newTextQuestions > 0
-        ? Math.round((newTextCorrect / newTextQuestions) * 100)
-        : 0;
-    const now = new Date();
 
     await ShareResultModel.create(
       [

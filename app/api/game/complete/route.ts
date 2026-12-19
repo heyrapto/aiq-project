@@ -67,7 +67,7 @@ export async function POST(request: Request) {
   }
 
   if (!result.alreadyCompleted) {
-    await recordAnalyticsEvent({
+    void recordAnalyticsEvent({
       eventName: "game_completed",
       playerId: player.id,
       sessionId: parsed.data.sessionId,

@@ -46,7 +46,7 @@ export async function POST(request: Request) {
       challengeCode: parsed.data.challengeCode,
     });
 
-    await recordAnalyticsEvent({
+    void recordAnalyticsEvent({
       eventName: "game_started",
       playerId: player.id,
       sessionId: session.sessionId,
