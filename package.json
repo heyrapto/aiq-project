@@ -6,6 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "lint": "eslint",
     "db:seed": "tsx scripts/seed-questions.ts",
     "db:validate": "tsx scripts/validate-content.ts",
@@ -15,8 +17,8 @@
   "dependencies": {
     "canvas-confetti": "^1.9.4",
     "lucide-react": "^1.94.0",
-    "motion": "^15.0.3",
     "mongoose": "^8.19.1",
+    "motion": "^15.0.3",
     "next": "16.5.3",
     "playwright-core": "^1.66.1",
     "react": "19.3.1",
@@ -24,6 +26,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.21.2",
     "@playwright/test": "^1.66.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/canvas-confetti": "^1.9.0",
@@ -37,6 +40,7 @@
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.16",
     "typescript": "^5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
   }
 }
